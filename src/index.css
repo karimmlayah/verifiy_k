@@ -1,0 +1,84 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  font-family: var(--mc-font-display);
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--mc-text);
+  background: var(--mc-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+#root {
+  min-height: 100svh;
+}
+
+:root {
+  /* Palette type template VeritasAI → Verifyk */
+  --mc-bg: #080a0f;
+  --mc-card: #111620;
+  --mc-bg-elevated: rgba(17, 22, 32, 0.92);
+  --mc-surface: rgba(255, 255, 255, 0.04);
+  --mc-surface-hover: rgba(255, 255, 255, 0.07);
+  --mc-border: rgba(255, 255, 255, 0.07);
+  --mc-text: #e8eaf0;
+  --mc-text-muted: #6b7280;
+  --mc-heading: #f4f5f8;
+  --mc-teal: #00e5a0;
+  --mc-teal-dim: rgba(0, 229, 160, 0.1);
+  --mc-violet: #7c6dff;
+  --mc-violet-dim: rgba(124, 109, 255, 0.12);
+  --mc-accent2: #ff4d6d;
+  --mc-accent3: #7c6dff;
+  --mc-amber: #fbbf24;
+  --mc-rose: #ff4d6d;
+  --mc-glow: rgba(0, 229, 160, 0.22);
+  --mc-accent-mid: #7c6dff;
+  --mc-font-display: 'Syne', system-ui, sans-serif;
+  --mc-font-mono: 'Space Mono', ui-monospace, monospace;
+  --mc-font-serif: 'Instrument Serif', Georgia, serif;
+  --mc-radius: 16px;
+  --mc-radius-sm: 10px;
+  --mc-max: 1140px;
+  --vk-glass: blur(20px) saturate(1.2);
+}
+
+::selection {
+  background: rgba(0, 229, 160, 0.25);
+  color: var(--mc-heading);
+}
+
+a {
+  color: var(--mc-teal);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+button {
+  font-family: inherit;
+}

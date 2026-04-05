@@ -1,0 +1,12 @@
+# TrustLens AI — FastAPI + CLIP (HuggingFace)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+torch>=2.2.0
+transformers>=4.46.0
+pillow>=10.4.0
+deep-translator>=1.11.4
+httpx>=0.27.0
+beautifulsoup4>=4.12.0
+pytesseract>=0.3.10
+python-dotenv>=1.0.0
