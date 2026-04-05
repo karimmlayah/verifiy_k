@@ -5,8 +5,6 @@ Verifyk is a full-stack demo platform for **media authenticity**: AI-generated /
 
 ![License](https://img.shields.io/badge/license-private-lightgrey) ![Node](https://img.shields.io/badge/node-%3E%3D18-green) ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 
-**Présentation business (Canva)** : [ouvrir le deck](https://canva.link/5dfgukrfyuhcml7)
-
 ---
 
 ## Screenshots
@@ -330,78 +328,48 @@ npm run preview
 
 ## Deployment
 
-Verifyk is **not** a single static folder: the UI talks to **Express** (Node) and two **FastAPI** apps (TrustLens, source credibility). How you deploy depends on whether you need a quick public URL or a persistent server.
+Verifyk n’est **pas** un simple dossier statique : le navigateur charge l’UI via **Vite** (dev), et Vite **proxy** vers **Express** + **TrustLens** + **source_credibility_api** sur ta machine. Pour une **démo publique rapide**, le flux qu’on utilise est **ngrok sur le port Vite** — tout le reste reste en `localhost` derrière le proxy.
 
-### Components to expose
+### Ce qui tourne en local (rappel)
 
-| Piece | Default port (local) | URL paths (via Vite proxy in dev) |
-|-------|----------------------|-------------------------------------|
-| React UI | Vite **5173** (dev) or static `dist/` | `/` |
-| Menacraft API (Express) | **8787** | `/api/*`, `POST /unified-post-analysis` |
-| TrustLens | **8000** | `/trustlens/*` → stripped to `/*` upstream |
-| Source credibility | **8090** | `/source-cred/*` → stripped to `/*` upstream |
+| Composant | Port local typique | Chemins via le proxy Vite |
+|-----------|-------------------|---------------------------|
+| UI React (Vite) | **5173** | `/` |
+| API Express | **8787** | `/api/*`, `POST /unified-post-analysis` |
+| TrustLens | **8000** | `/trustlens/*` |
+| Source credibility | **8090** | `/source-cred/*` |
 
-Secrets (Sightengine, Winston, Groq, etc.) stay in **server-side** `.env` on the machine that runs Express / Python — never in the built front-end bundle.
+Les clés (Sightengine, Winston, Groq, etc.) restent dans **`.env` côté serveur** — jamais dans le bundle front.
 
----
+### Démo avec ngrok (méthode retenue)
 
-### Option A — Temporary public URL (ngrok)
+**Objectif :** obtenir une URL **`https://…ngrok…`** qui ouvre **toute l’app** (studio, TrustLens, Partie 3, etc.) comme sur `localhost:5173`, sans exposer chaque port à la main.
 
-Use this to **share a demo** without a VPS. All traffic must hit the **Vite dev server** so the **proxy** can forward to localhost backends.
+1. Installer le CLI **ngrok** : [ngrok.com/download](https://ngrok.com/download).
+2. Une fois : `ngrok config add-authtoken <TOKEN>` (tableau de bord ngrok → *Authtoken*).
+3. **Terminal 1 :** `npm run dev` — attendre que Vite affiche l’URL locale (souvent `http://localhost:5173`).
+4. **Terminal 2 :** `npm run tunnel` — tunnel **HTTP vers le port Vite** (adapter `NGROK_PORT` dans `.env` si ton Vite n’est pas sur 5173).
+5. Ouvrir l’URL **HTTPS** affichée par ngrok (ex. `https://xxxx.ngrok-free.app`).
 
-1. Install the **ngrok** CLI: [ngrok.com/download](https://ngrok.com/download).
-2. One-time auth: `ngrok config add-authtoken <TOKEN>` (from [ngrok dashboard](https://dashboard.ngrok.com/) → *Your Authtoken*).
-3. **Terminal 1:** `npm run dev` (wait until Vite prints its local URL, usually `http://localhost:5173`).
-4. **Terminal 2:** `npm run tunnel` (runs `ngrok http` on the Vite port; override with `NGROK_PORT` in `.env` if Vite uses another port).
-5. Open the **HTTPS** URL shown in the ngrok terminal (e.g. `https://xxxx.ngrok-free.app` or `….ngrok-free.dev`).
+**Résultat :** un visiteur utilise uniquement le domaine ngrok ; le navigateur appelle `/api`, `/trustlens`, `/source-cred` sur **ce même hôte** ; Vite redirige vers les bons services locaux. **Ne pas** tunneliser seulement le port **8787** : sans Vite, pas d’UI ni de proxy.
 
-**Finding the full URL if the terminal truncates it:** open [http://127.0.0.1:4040](http://127.0.0.1:4040) (ngrok web UI) and copy *Forwarding* → *URL*.
+**URL tronquée dans le terminal :** [http://127.0.0.1:4040](http://127.0.0.1:4040) → onglet ngrok → copier *Forwarding*.
 
-**Vite host check:** this repo sets `server.allowedHosts: true` in `vite.config.ts` so ngrok hostnames are not rejected (otherwise you get **403** “host is not allowed”). Restart `npm run dev` after changing Vite config.
+**403 “host is not allowed” :** ce dépôt a `server.allowedHosts: true` dans `vite.config.ts` ; redémarrer `npm run dev` après modification.
 
-**Do not** point ngrok only at **8787** unless you intentionally expose the API alone — the **Verifyk UI** and proxy live on the **Vite** port.
+**Gratuit :** l’URL change souvent à chaque session ; première visite possible avec page interstitielle ; le HMR via le tunnel peut être instable — acceptable pour démo.
 
-**Free ngrok:** the public URL often changes each session; first visit may show an interstitial (“Visit Site”). HMR through the tunnel can be flaky; fine for demos.
+### Checklist avant de partager le lien
 
-**Capacitor / mobile:** you may set `VITE_API_BASE_URL` to your ngrok HTTPS origin **only** if that same origin serves the same path layout as the Vite proxy (usually you’d use a proper server + reverse proxy instead).
+- [ ] `npm run dev` actif (Express + Vite + Python si `npm run dev` les lance).
+- [ ] TrustLens et source-cred joignables (sinon 502 sur certaines parties de l’UI).
+- [ ] `npm run tunnel` actif sur le **port Vite**, pas seulement sur l’API Node.
+- [ ] Les deux terminaux restent ouverts pendant la démo.
 
----
+### Après la démo (hors scope détaillé ici)
 
-### Option B — Production-style server (VPS or own machine)
-
-Typical layout:
-
-1. **Build the front end:** `npm run build` → output in `dist/`.
-2. **Serve `dist/`** with **nginx**, **Caddy**, or similar (HTTPS, e.g. Let’s Encrypt).
-3. **Reverse-proxy** these routes on **the same public host** (example upstream ports from `.env`):
-
-   | Public path | Upstream |
-   |-------------|----------|
-   | `/api` | `http://127.0.0.1:8787` |
-   | `/unified-post-analysis` | `http://127.0.0.1:8787` |
-   | `/trustlens` | `http://127.0.0.1:8000` (strip `/trustlens` prefix) |
-   | `/source-cred` | `http://127.0.0.1:8090` (strip `/source-cred` prefix) |
-
-4. **Run processes** under **systemd**, **PM2**, **Docker**, etc.:
-   - `node server/index.mjs` (or `npm run dev:api` pattern without Vite)
-   - `uvicorn` for `trustlens-api` and `source_credibility_api` on the ports above
-5. Copy **`.env`** (from `.env.example`) on the server; set `TRUSTLENS_INTERNAL_URL` / `SOURCE_CREDIBILITY_INTERNAL_URL` if services are on different hosts.
-
-**Note:** `npm run preview` proxies like dev, but **plain static hosting** (S3, Netlify static only) **cannot** run those proxies — you need a gateway (nginx/Caddy) or a combined Node server that serves `dist/` and proxies API routes.
-
----
-
-### Option C — Mobile app (Capacitor)
-
-The native shell loads **only** the static bundle from `dist/`; there is **no** Vite proxy on device. Point **`VITE_API_BASE_URL`** at one HTTPS origin that implements the same path map as Option B, then `npm run build:cap`. Details: [Mobile app (Capacitor)](#mobile-app-capacitor).
-
----
-
-### Quick deployment checklist
-
-- [ ] Express + (if used) both Python APIs running and healthy (`/api/health`, `/trustlens/health`, `/source-cred/health`).
-- [ ] For **ngrok:** Vite port tunneled, not only API port; `allowedHosts` OK; both `npm run dev` and `npm run tunnel` active while demoing.
-- [ ] For **production:** TLS enabled; reverse proxy paths match the table above; `.env` present on server, not committed to git.
+- **Serveur fixe (VPS) :** build `npm run build`, servir `dist/` + **reverse proxy** des mêmes chemins (`/api`, `/unified-post-analysis`, `/trustlens`, `/source-cred`) vers les ports ci-dessus — voir `.env.example` et [Troubleshooting](#troubleshooting).
+- **Application mobile :** [Mobile app (Capacitor)](#mobile-app-capacitor) — `VITE_API_BASE_URL` vers une origine HTTPS qui expose la même carte de routes (souvent le même reverse proxy qu’en prod, pas ngrok seul sauf essai court).
 
 ---
 
@@ -489,3 +457,9 @@ This repository is **private** (`package.json` has `"private": true`). Add an ex
 ## Contributing
 
 Issues and PRs welcome. Keep secrets out of git; use `.env` locally and document new variables in `.env.example`.
+
+---
+
+## Présentation business
+
+Deck Canva : [https://canva.link/5dfgukrfyuhcml7](https://canva.link/5dfgukrfyuhcml7)
