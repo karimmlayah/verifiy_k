@@ -5,6 +5,8 @@ Verifyk is a full-stack demo platform for **media authenticity**: AI-generated /
 
 ![License](https://img.shields.io/badge/license-private-lightgrey) ![Node](https://img.shields.io/badge/node-%3E%3D18-green) ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 
+**Présentation business (Canva)** : [ouvrir le deck](https://canva.link/5dfgukrfyuhcml7)
+
 ---
 
 ## Screenshots
@@ -36,8 +38,10 @@ Until images are committed, the **Mermaid diagrams** below document the same arc
 8. [Environment variables](#environment-variables)
 9. [Running locally](#running-locally)
 10. [Build & preview](#build--preview)
-11. [Troubleshooting](#troubleshooting)
-12. [Tech stack](#tech-stack)
+11. [Deployment](#deployment)
+12. [Mobile app (Capacitor)](#mobile-app-capacitor)
+13. [Troubleshooting](#troubleshooting)
+14. [Tech stack](#tech-stack)
 
 ---
 
@@ -89,7 +93,7 @@ flowchart TB
 | `src/` | React 19 + TypeScript UI (`App.tsx`, sections, summaries, Verifyk shell CSS) |
 | `server/` | Express API: Sightengine, Winston, Pangram, Resemble, transcription, video frame extract |
 | `trustlens-api/` | FastAPI: CLIP image–caption, URL extraction, OCR fusion |
-| `source_credibility_api/` | FastAPI: source heuristics, post URL extraction, Groq, batch watch, CLIP “devil’s advocate” snippet |
+| `source_credibility_api/` | FastAPI: source heuristics, post URL extraction, Groq, batch watch ; package **`agents/`** (pipeline agent → agent) |
 | `scripts/dev.mjs` | **One command** to spawn API + Vite + optional uvicorn processes |
 | `vite.config.ts` | Dev/preview proxy table |
 | `.env.example` | Documented environment variables (copy to `.env`) |
@@ -152,9 +156,44 @@ flowchart LR
 
 - Heuristics + optional **Groq** for text classification and explanations.
 - **Post URL:** Open Graph / meta extraction (see `post_extractor.py`).
-- **`/analyze-full`:** image + caption via internal TrustLens + source + fusion (requires TrustLens up).
+- **`/analyze-full`:** pipeline **multi-agents** (ordre fixe) : voir [Agents (source_credibility_api)](#agents-source_credibility_api) ; la réponse JSON inclut `pipeline_agents` et `pipeline_order`.
 - **Batch watch:** URL list or RSS → rows, CSV, optional PDF (base64).
-- **`/clip-devil-advocate`:** short Groq line on CLIP failure modes (memes, sarcasm, etc.).
+- **`/clip-devil-advocate`:** short Groq line on CLIP failure modes (memes, sarcasm, etc.) — utilisé par le front Partie 2, hors package `agents/`.
+
+### Agents (`source_credibility_api`)
+
+Le dossier **`source_credibility_api/agents/`** modélise le flux **agent → agent** (orchestration explicite en Python, sans framework multi-agents externe). Chaque étape est une classe dans `agents/pipeline.py` ; les rôles et E/S sont décrits dans `agents/catalog.py` (`AGENT_SPECS`).
+
+#### Ordre du pipeline multimodal (`POST /analyze-full`)
+
+```mermaid
+flowchart LR
+  A[trustlens_context] --> B[source_credibility]
+  B --> C[devil_advocate]
+  C --> D[fusion]
+  D --> E[narrator]
+```
+
+| Agent `id` | Rôle |
+|------------|------|
+| `trustlens_context` | Appelle **TrustLens** (`TRUSTLENS_INTERNAL_URL` + `/analyze-context`) : CLIP image–légende. |
+| `source_credibility` | Heuristiques texte/URL + **Groq** optionnel sur le texte (`analyze_source`). |
+| `devil_advocate` | Second passage **Groq** : contre-analyse structurée ; enrichit `details.devil_advocate`. |
+| `fusion` | Règles déterministes `trust_fusion.final_trust_decision` (CLIP + profil source). |
+| `narrator` | **Groq** : explication longue `generate_explanation` + confiance combinée indicative. |
+
+- **`/analyze-source`** : `SOURCE_TEXT_AGENT_ORDER` → `source_credibility` → `devil_advocate` (réponse JSON : `pipeline_agents`, `pipeline_order`).
+- **`/analyze-post-url`** : `POST_URL_AGENT_ORDER` → `post_extraction` (OG / meta HTML) → `source_credibility` → `devil_advocate` — **pas** TrustLens ni fusion ; le JSON brut inclut aussi `pipeline_agents` / `pipeline_order` pour lever l’ambiguïté avec `/analyze-full`.
+
+#### Fichiers
+
+| Fichier | Rôle |
+|---------|------|
+| `agents/state.py` | `FullPipelineState` — données partagées le long du pipeline. |
+| `agents/catalog.py` | `AGENT_SPECS`, ordres `FULL_MULTIMODAL_AGENT_ORDER` / `SOURCE_TEXT_AGENT_ORDER`. |
+| `agents/pipeline.py` | Classes d’agents, `run_full_multimodal_pipeline`, `merge_devil_advocate_into_details`. |
+| `agents/__init__.py` | Exports publics. |
+| `analyze_full.py` | Point d’entrée mince : délègue à `run_full_multimodal_pipeline`. |
 
 ---
 
@@ -198,9 +237,9 @@ Multipart field **`sightengine_models`** (optional): e.g. `genai` or `genai,deep
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/health` | `service: source-credibility`, Groq flag |
-| POST | `/analyze-source` | Text + optional URL |
-| POST | `/analyze-post-url` | Extract + score |
-| POST | `/analyze-full` | Image + caption + fusion |
+| POST | `/analyze-source` | Text + optional URL (`pipeline_agents` : 2 agents) |
+| POST | `/analyze-post-url` | Extract OG + score (`pipeline_agents` : extraction + 2 agents) |
+| POST | `/analyze-full` | Image + caption + pipeline agents (réponse : `pipeline_agents`, `pipeline_order`) |
 | POST | `/batch-watch` | URLs / RSS batch |
 | POST | `/clip-devil-advocate` | CLIP limits one-liner (Groq) |
 
@@ -274,6 +313,8 @@ cd trustlens-api && uvicorn main:app --reload --host 127.0.0.1 --port 8000
 cd source_credibility_api && python -m uvicorn main:app --reload --host 127.0.0.1 --port 8090
 ```
 
+For a **temporary public link** (demo, phone test), see [Deployment → ngrok](#deployment).
+
 ---
 
 ## Build & preview
@@ -287,6 +328,129 @@ npm run preview
 
 ---
 
+## Deployment
+
+Verifyk is **not** a single static folder: the UI talks to **Express** (Node) and two **FastAPI** apps (TrustLens, source credibility). How you deploy depends on whether you need a quick public URL or a persistent server.
+
+### Components to expose
+
+| Piece | Default port (local) | URL paths (via Vite proxy in dev) |
+|-------|----------------------|-------------------------------------|
+| React UI | Vite **5173** (dev) or static `dist/` | `/` |
+| Menacraft API (Express) | **8787** | `/api/*`, `POST /unified-post-analysis` |
+| TrustLens | **8000** | `/trustlens/*` → stripped to `/*` upstream |
+| Source credibility | **8090** | `/source-cred/*` → stripped to `/*` upstream |
+
+Secrets (Sightengine, Winston, Groq, etc.) stay in **server-side** `.env` on the machine that runs Express / Python — never in the built front-end bundle.
+
+---
+
+### Option A — Temporary public URL (ngrok)
+
+Use this to **share a demo** without a VPS. All traffic must hit the **Vite dev server** so the **proxy** can forward to localhost backends.
+
+1. Install the **ngrok** CLI: [ngrok.com/download](https://ngrok.com/download).
+2. One-time auth: `ngrok config add-authtoken <TOKEN>` (from [ngrok dashboard](https://dashboard.ngrok.com/) → *Your Authtoken*).
+3. **Terminal 1:** `npm run dev` (wait until Vite prints its local URL, usually `http://localhost:5173`).
+4. **Terminal 2:** `npm run tunnel` (runs `ngrok http` on the Vite port; override with `NGROK_PORT` in `.env` if Vite uses another port).
+5. Open the **HTTPS** URL shown in the ngrok terminal (e.g. `https://xxxx.ngrok-free.app` or `….ngrok-free.dev`).
+
+**Finding the full URL if the terminal truncates it:** open [http://127.0.0.1:4040](http://127.0.0.1:4040) (ngrok web UI) and copy *Forwarding* → *URL*.
+
+**Vite host check:** this repo sets `server.allowedHosts: true` in `vite.config.ts` so ngrok hostnames are not rejected (otherwise you get **403** “host is not allowed”). Restart `npm run dev` after changing Vite config.
+
+**Do not** point ngrok only at **8787** unless you intentionally expose the API alone — the **Verifyk UI** and proxy live on the **Vite** port.
+
+**Free ngrok:** the public URL often changes each session; first visit may show an interstitial (“Visit Site”). HMR through the tunnel can be flaky; fine for demos.
+
+**Capacitor / mobile:** you may set `VITE_API_BASE_URL` to your ngrok HTTPS origin **only** if that same origin serves the same path layout as the Vite proxy (usually you’d use a proper server + reverse proxy instead).
+
+---
+
+### Option B — Production-style server (VPS or own machine)
+
+Typical layout:
+
+1. **Build the front end:** `npm run build` → output in `dist/`.
+2. **Serve `dist/`** with **nginx**, **Caddy**, or similar (HTTPS, e.g. Let’s Encrypt).
+3. **Reverse-proxy** these routes on **the same public host** (example upstream ports from `.env`):
+
+   | Public path | Upstream |
+   |-------------|----------|
+   | `/api` | `http://127.0.0.1:8787` |
+   | `/unified-post-analysis` | `http://127.0.0.1:8787` |
+   | `/trustlens` | `http://127.0.0.1:8000` (strip `/trustlens` prefix) |
+   | `/source-cred` | `http://127.0.0.1:8090` (strip `/source-cred` prefix) |
+
+4. **Run processes** under **systemd**, **PM2**, **Docker**, etc.:
+   - `node server/index.mjs` (or `npm run dev:api` pattern without Vite)
+   - `uvicorn` for `trustlens-api` and `source_credibility_api` on the ports above
+5. Copy **`.env`** (from `.env.example`) on the server; set `TRUSTLENS_INTERNAL_URL` / `SOURCE_CREDIBILITY_INTERNAL_URL` if services are on different hosts.
+
+**Note:** `npm run preview` proxies like dev, but **plain static hosting** (S3, Netlify static only) **cannot** run those proxies — you need a gateway (nginx/Caddy) or a combined Node server that serves `dist/` and proxies API routes.
+
+---
+
+### Option C — Mobile app (Capacitor)
+
+The native shell loads **only** the static bundle from `dist/`; there is **no** Vite proxy on device. Point **`VITE_API_BASE_URL`** at one HTTPS origin that implements the same path map as Option B, then `npm run build:cap`. Details: [Mobile app (Capacitor)](#mobile-app-capacitor).
+
+---
+
+### Quick deployment checklist
+
+- [ ] Express + (if used) both Python APIs running and healthy (`/api/health`, `/trustlens/health`, `/source-cred/health`).
+- [ ] For **ngrok:** Vite port tunneled, not only API port; `allowedHosts` OK; both `npm run dev` and `npm run tunnel` active while demoing.
+- [ ] For **production:** TLS enabled; reverse proxy paths match the table above; `.env` present on server, not committed to git.
+
+---
+
+## Mobile app (Capacitor)
+
+**Hybride** : l’UI React est packagée en statique dans `dist/`, puis embarquée dans une **WebView** native (Android / iOS). Il n’y a **pas** de proxy Vite sur l’appareil : définis **`VITE_API_BASE_URL`** au moment du build mobile (voir `.env.example`) pour pointer vers un serveur qui expose `/api`, `/unified-post-analysis`, `/trustlens` et `/source-cred` (reverse proxy recommandé).
+
+### Prérequis
+
+- **Android :** Android Studio, JDK 17+, SDK.  
+- **iOS :** macOS + Xcode (impossible de compiler iOS depuis Windows).
+
+### Première fois : projet natif
+
+```bash
+npm install
+npx cross-env CAP_BUILD=1 npm run build
+npx cap add android
+# Sur macOS uniquement :
+# npx cap add ios
+```
+
+Le premier build **doit** utiliser `CAP_BUILD=1` pour que Vite applique `base: './'` (chemins relatifs dans la WebView). Une fois `android/` créé, les mises à jour se font avec **`npm run build:cap`**.
+
+### Build + synchronisation
+
+```bash
+# Exemple : URL du backend (PowerShell)
+$env:VITE_API_BASE_URL="https://ton-serveur.example.com"
+npm run build:cap
+```
+
+Sous bash : `export VITE_API_BASE_URL=https://...` puis `npm run build:cap`.
+
+### Ouvrir dans l’IDE
+
+```bash
+npm run cap:open:android
+npm run cap:open:ios
+```
+
+Pour tester en **HTTP** depuis l’émulateur Android, configure la **network security** Android ou passe par HTTPS / tunnel (ngrok, etc.).
+
+### Identité de l’app
+
+Modifie `appId` et `appName` dans **`capacitor.config.ts`** avant publication sur les stores.
+
+---
+
 ## Troubleshooting
 
 | Symptom | Likely cause |
@@ -296,6 +460,10 @@ npm run preview
 | `/source-cred` returns wrong `service` in `/health` | Port clash with TrustLens — fix `.env` ports |
 | Video analyze fails on Windows | Install system FFmpeg or set `FFMPEG_PATH` |
 | TrustLens OCR always off | Set `API_NINJAS_KEY` or install Tesseract + `pytesseract` |
+| Capacitor app: APIs never load | Set `VITE_API_BASE_URL` at **build** time; one origin should proxy `/api`, `/unified-post-analysis`, `/trustlens`, `/source-cred` |
+| Blank WebView / missing assets | Rebuild with `npm run build:cap` (`base: './'` via `CAP_BUILD=1`) |
+| **403** on ngrok URL (“host is not allowed”) | `vite.config.ts` must set `server.allowedHosts: true`; restart `npm run dev` ([Deployment](#deployment)) |
+| ngrok shows **502** to Vite | `npm run dev` not running or wrong `NGROK_PORT` vs Vite port |
 
 ---
 
@@ -304,6 +472,7 @@ npm run preview
 | Layer | Technologies |
 |-------|----------------|
 | UI | React 19, TypeScript, Vite, CSS (Verifyk shell + legacy `menacraft.css` modules) |
+| Mobile | Capacitor 7 (Android / iOS WebView, `webDir: dist`) |
 | Media API | Node.js, Express, Multer, Axios, ffmpeg-static / FFmpeg, FormData |
 | External APIs | Sightengine, Winston AI, Pangram, Resemble, Groq Whisper-compatible, OpenAI optional |
 | TrustLens | FastAPI, PyTorch, Transformers CLIP, optional OCR |

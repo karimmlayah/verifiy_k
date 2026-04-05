@@ -1,4 +1,6 @@
 import { useCallback, useState } from 'react'
+import { apiUrl } from './envApi'
+import { friendlyFetchError } from './fetchErrors'
 import { summarizeSightengine, type ScoreRow } from './sightengineSummary'
 import { isWinstonResult, summarizeWinston, winstonVerdict } from './winstonSummary'
 
@@ -91,7 +93,7 @@ export default function UnifiedPostSection() {
     setError(null)
     setRes(null)
     try {
-      const r = await fetch('/unified-post-analysis', {
+      const r = await fetch(apiUrl('/unified-post-analysis'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: u }),
@@ -106,7 +108,7 @@ export default function UnifiedPostSection() {
         setError(msg)
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(friendlyFetchError(e, 'Synthèse post unifiée'))
     } finally {
       setLoading(false)
     }
@@ -331,13 +333,6 @@ export default function UnifiedPostSection() {
                 {res.meta.image_url_used.length > 80 ? `${res.meta.image_url_used.slice(0, 80)}…` : res.meta.image_url_used}
               </a>
             </p>
-          ) : null}
-
-          {res ? (
-            <details className="mc-json-details" style={{ marginTop: 16 }}>
-              <summary>JSON brut (réponse agrégée)</summary>
-              <pre className="mc-json">{JSON.stringify(res, null, 2)}</pre>
-            </details>
           ) : null}
         </div>
       </div>

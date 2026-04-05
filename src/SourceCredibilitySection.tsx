@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { apiUrl } from './envApi'
+import { friendlyFetchError } from './fetchErrors'
 
 type DevilAdvocate = {
   challenge?: string
@@ -30,6 +32,8 @@ type SourceCredResponse = {
   confidence_level: string
   details: SourceCredDetails
   explanation: string
+  pipeline_agents?: string[]
+  pipeline_order?: string[]
 }
 
 type ExtractionInfo = {
@@ -52,6 +56,10 @@ type AnalyzeFullResponse = {
   source: SourceCredResponse
   llm: Record<string, unknown>
   devil_advocate?: DevilAdvocate
+  /** Identifiants des agents exécutés (ordre réel). */
+  pipeline_agents?: string[]
+  /** Ordre canonique du pipeline multimodal. */
+  pipeline_order?: string[]
 }
 
 type BatchWatchRow = {
@@ -131,18 +139,26 @@ function DevilAdvocatePanel({ da }: { da: DevilAdvocate | undefined }) {
     (da.could_still_be_deceptive && da.could_still_be_deceptive.trim()) ||
     (da.next_checks && da.next_checks.trim())
   if (!has) return null
+  const groqFallback = da.fallback === true
   return (
     <div className="mc-devil-advocate" role="region" aria-label="Avocat du diable — contre-analyse">
-      <h4 className="mc-source-cred-subtitle">Avocat du diable (Groq)</h4>
+      <h4 className="mc-source-cred-subtitle">Avocat du diable</h4>
       <p className="mc-muted" style={{ fontSize: '0.8rem', marginTop: -4, marginBottom: 12 }}>
-        Second passage LLM : limites du verdict automatique et pistes de vérification.
-        {da.fallback ? (
+        {groqFallback ? (
           <>
-            {' '}
-            <span className="mc-badge mc-badge-review">fallback</span>
+            <span className="mc-badge mc-badge-review">Mode secours · pas d’appel Groq</span> Phrases fixes ou
+            génériques côté serveur (clé absente, erreur API ou réponse non JSON). Ce n’est{' '}
+            <strong>pas</strong> la même chose qu’un texte regénéré par l’IA.
           </>
-        ) : null}
+        ) : (
+          'Second passage LLM : limites du verdict automatique et pistes de vérification.'
+        )}
       </p>
+      {groqFallback ? (
+        <p className="mc-muted" style={{ fontSize: '0.78rem', marginTop: -8, marginBottom: 12 }}>
+          Pour du texte IA à chaque fois : définis GROQ_API_KEY pour l’API source-cred et redémarre uvicorn.
+        </p>
+      ) : null}
       {da.challenge ? (
         <p className="mc-devil-block">
           <strong>Contester le verdict</strong> — {da.challenge}
@@ -189,6 +205,13 @@ const SOURCE_CRED_EXAMPLE_URLS: readonly { label: string; url: string }[] = [
   { label: 'Exercice — clickbait', url: 'http://shocking-news-2026.biz/breaking' },
 ]
 
+/** Démo veille batch : URLs stables (OG) — sans RSS pour éviter les erreurs DNS sur le flux. */
+const BATCH_WATCH_DEMO_URLS = `https://github.com/facebook/react
+https://www.npmjs.com/package/typescript`
+
+/** Flux RSS public (si la machine uvicorn a Internet + DNS). */
+const BATCH_WATCH_DEMO_RSS = 'https://news.ycombinator.com/rss'
+
 /**
  * Partie 3 — crédibilité de la source (texte + URL optionnelle).
  * API FastAPI locale, proxy Vite : /source-cred
@@ -215,7 +238,7 @@ export default function SourceCredibilitySection() {
   const [batchData, setBatchData] = useState<BatchWatchResponse | null>(null)
 
   useEffect(() => {
-    fetch('/source-cred/health')
+    fetch(apiUrl('/source-cred/health'))
       .then((r) => r.json())
       .then((data: { ok?: boolean; service?: string; groq_configured?: boolean }) => {
         const svc = data.service
@@ -267,7 +290,7 @@ export default function SourceCredibilitySection() {
     }
     setLoading('manual')
     try {
-      const r = await fetch('/source-cred/analyze-source', {
+      const r = await fetch(apiUrl('/source-cred/analyze-source'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -279,7 +302,7 @@ export default function SourceCredibilitySection() {
       if (!r.ok) throw new Error(apiErrorMessage(data, r.status))
       setResult(data as unknown as SourceCredResponse)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(friendlyFetchError(e, 'Analyse source (texte + URL)'))
     } finally {
       setLoading(false)
     }
@@ -297,7 +320,7 @@ export default function SourceCredibilitySection() {
     }
     setLoading('post')
     try {
-      const r = await fetch('/source-cred/analyze-post-url', {
+      const r = await fetch(apiUrl('/source-cred/analyze-post-url'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: u }),
@@ -310,7 +333,7 @@ export default function SourceCredibilitySection() {
       setText(body.extraction.caption_extracted)
       setUrl(body.extraction.post_url)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(friendlyFetchError(e, 'Analyse depuis URL de post'))
     } finally {
       setLoading(false)
     }
@@ -335,12 +358,12 @@ export default function SourceCredibilitySection() {
       fd.append('image', fullImage)
       fd.append('caption', text.trim())
       if (url.trim()) fd.append('url', url.trim())
-      const r = await fetch('/source-cred/analyze-full', { method: 'POST', body: fd })
+      const r = await fetch(apiUrl('/source-cred/analyze-full'), { method: 'POST', body: fd })
       const data = (await readJson(r)) as Record<string, unknown>
       if (!r.ok) throw new Error(apiErrorMessage(data, r.status))
       setFullResult(data as unknown as AnalyzeFullResponse)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(friendlyFetchError(e, 'Analyse complète (image + texte)'))
     } finally {
       setLoading(false)
     }
@@ -355,7 +378,7 @@ export default function SourceCredibilitySection() {
     }
     setBatchLoading(true)
     try {
-      const r = await fetch('/source-cred/batch-watch', {
+      const r = await fetch(apiUrl('/source-cred/batch-watch'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -369,11 +392,27 @@ export default function SourceCredibilitySection() {
       if (!r.ok) throw new Error(apiErrorMessage(data, r.status))
       setBatchData(data as unknown as BatchWatchResponse)
     } catch (e) {
-      setBatchError(e instanceof Error ? e.message : String(e))
+      setBatchError(friendlyFetchError(e, 'Veille RSS / URLs'))
     } finally {
       setBatchLoading(false)
     }
   }, [batchUrlsText, batchRss, batchMax, batchIncludePdf])
+
+  const fillBatchDemoUrlsOnly = useCallback(() => {
+    setBatchError(null)
+    setBatchData(null)
+    setBatchUrlsText(BATCH_WATCH_DEMO_URLS)
+    setBatchRss('')
+    setBatchMax(5)
+  }, [])
+
+  const fillBatchDemoRssOnly = useCallback(() => {
+    setBatchError(null)
+    setBatchData(null)
+    setBatchUrlsText('')
+    setBatchRss(BATCH_WATCH_DEMO_RSS)
+    setBatchMax(10)
+  }, [])
 
   const pct = (x: number) => Math.round(Math.min(1, Math.max(0, x)) * 1000) / 10
   const busy = Boolean(loading) || batchLoading
@@ -389,17 +428,18 @@ export default function SourceCredibilitySection() {
         <h2 className="vk-section-title" id="source-cred-title">
           Crédibilité de la <em>source</em>
         </h2>
-        <p>
-          Analyse du <strong>texte</strong> (heuristiques + <strong>Groq</strong> si{' '}
-          <code className="mc-inline-code">GROQ_API_KEY</code> dans <code className="mc-inline-code">.env</code>) et de
-          l’<strong>URL</strong>. Lien de post : extraction <code className="mc-inline-code">og:description</code>.{' '}
-          <strong>Google Actualités</strong> (<code className="mc-inline-code">news.google.com</code>) est refusé côté
-          serveur : ouvre l’article et colle l’URL du média. Pipeline <strong>complet</strong> : image + légende (CLIP
-          Partie 2) + source + fusion + explication Groq via <code className="mc-inline-code">/analyze-full</code>. Après
-          chaque analyse source, un second passage <strong>avocat du diable</strong> (Groq) propose une contre-analyse.{' '}
-          <strong>Veille batch</strong> : liste d’URLs ou flux RSS → tableau + export CSV/PDF pour jury.
-        </p>
       </div>
+
+      <p className="mc-muted mc-text-meta" style={{ margin: '12px 0 10px', fontSize: '0.88rem', lineHeight: 1.55 }}>
+        <strong>Pipeline agents</strong> (analyse complète avec image,{' '}
+        <code className="mc-inline-code">POST /source-cred/analyze-full</code>) :{' '}
+        <code className="mc-inline-code">trustlens_context</code> →{' '}
+        <code className="mc-inline-code">source_credibility</code> →{' '}
+        <code className="mc-inline-code">devil_advocate</code> →{' '}
+        <code className="mc-inline-code">fusion</code> → <code className="mc-inline-code">narrator</code>, orchestrés
+        dans <code className="mc-inline-code">source_credibility_api</code> derrière le proxy{' '}
+        <code className="mc-inline-code">/source-cred</code>.
+      </p>
 
       {apiOk === false && (
         <div className="mc-banner mc-banner-warn" role="status">
@@ -600,6 +640,13 @@ export default function SourceCredibilitySection() {
                   {fullResult.cross_module_flags.join(' · ')}
                 </p>
               ) : null}
+              <h4 className="mc-source-cred-subtitle" style={{ marginTop: 4 }}>
+                Synthèse — agent <code className="mc-inline-code">narrator</code> (Groq)
+              </h4>
+              <p className="mc-muted mc-text-meta" style={{ marginTop: -4, marginBottom: 10, fontSize: '0.8rem' }}>
+                Dernière étape du pipeline <code className="mc-inline-code">/analyze-full</code> : interprétation
+                combinée (CLIP + source + fusion), affichée ici sous forme de paragraphe.
+              </p>
               <p className="mc-source-cred-explanation">{fullResult.explanation}</p>
               <DevilAdvocatePanel
                 da={fullResult.devil_advocate ?? fullResult.source.details.devil_advocate}
@@ -614,10 +661,6 @@ export default function SourceCredibilitySection() {
                   : '—'}
                 %)
               </p>
-              <details className="mc-json-details" style={{ marginTop: 12 }}>
-                <summary>JSON pipeline complet</summary>
-                <pre className="mc-json">{JSON.stringify(fullResult, null, 2)}</pre>
-              </details>
             </div>
           )}
           {result && (
@@ -721,15 +764,17 @@ export default function SourceCredibilitySection() {
                   </div>
                 )}
               </div>
-              <details className="mc-json-details" style={{ marginTop: 16 }}>
-                <summary>JSON brut</summary>
-                <pre className="mc-json">{JSON.stringify(result, null, 2)}</pre>
-              </details>
             </div>
           )}
         </div>
 
         <div className="mc-panel mc-source-cred-batch-span" id="source-cred-batch-watch">
+          <p className="mc-banner mc-banner-info" role="note" style={{ fontSize: '0.88rem', marginBottom: 14 }}>
+            <strong>Automatisation</strong> — Au lieu d’analyser <strong>chaque URL une par une</strong> (« Extraire la
+            légende » à la main pour chaque lien), tu lances <strong>un seul traitement</strong> sur une{' '}
+            <strong>liste</strong> ou un <strong>flux RSS</strong> : le serveur enchaîne les pages pour toi et sort un{' '}
+            <strong>tableau</strong> (export CSV/PDF).
+          </p>
           <h3>Veille batch (URLs + RSS)</h3>
           <p className="mc-muted">
             Colle une <strong>liste d’URLs</strong> (une par ligne) et/ou l’URL d’un <strong>flux RSS/Atom</strong>. Chaque
@@ -762,6 +807,29 @@ export default function SourceCredibilitySection() {
               aria-label="URL du flux RSS"
             />
           </label>
+          <p className="mc-muted mc-text-meta" style={{ marginTop: 10, marginBottom: 8 }}>
+            Raccourcis test : si tu vois une erreur DNS (<code className="mc-inline-code">getaddrinfo</code>), le
+            serveur Python n’atteint pas Internet — utilise <strong>URLs seulement</strong> (sans RSS) ou corrige
+            réseau/pare-feu.
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            <button
+              type="button"
+              className="mc-btn mc-btn-ghost"
+              onClick={fillBatchDemoUrlsOnly}
+              disabled={busy}
+            >
+              Remplir démo (URLs seulement)
+            </button>
+            <button
+              type="button"
+              className="mc-btn mc-btn-ghost"
+              onClick={fillBatchDemoRssOnly}
+              disabled={busy}
+            >
+              Remplir démo (flux RSS)
+            </button>
+          </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center', marginTop: 12 }}>
             <label className="mc-muted" style={{ fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 8 }}>
               Max. URLs

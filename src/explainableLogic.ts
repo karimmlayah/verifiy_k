@@ -54,7 +54,6 @@ export function buildExplainableSnapshot(
   summary: ReturnType<typeof summarizeSightengine> | null,
   winston: WinstonSum | null,
   pangram: PangramSummary | null,
-  winstonPadded: boolean,
 ): ExplainableSnapshot | null {
   const errLines = error ? splitErrorLines(error) : []
 
@@ -123,25 +122,15 @@ export function buildExplainableSnapshot(
         why.push(`Lisibilité ${winston.readability}/100 : indice de fluidité du texte côté Winston.`)
       }
       if (lang) why.push(`Langue prise en compte : ${lang}.`)
-      if (winstonPadded) {
-        why.push(
-          'Le texte envoyé à Winston a été complété côté serveur (longueur minimale API) : le score est plus indicatif que sur un long texte seul.',
-        )
-      }
       const pipeline =
-        kind === 'audio'
+        kind === 'text' && typeof o.menacraft_source_url === 'string' && o.menacraft_source_url.trim()
           ? [
-              'Étape 1 : transcription automatique (speech-to-text) du fichier audio.',
-              'Étape 2 : analyse Winston sur le transcript — le résultat reflète le texte entendu, pas la voix brute.',
+              'Le serveur Verifyk a téléchargé la page à l’URL fournie et en a extrait le texte visible (HTML simplifié — pas d’exécution JavaScript côté site).',
+              'Winston analyse ce texte extrait de la même façon que si tu l’avais collé dans la zone « Texte ».',
             ]
-          : kind === 'text' && typeof o.menacraft_source_url === 'string' && o.menacraft_source_url.trim()
-            ? [
-                'Le serveur Verifyk a téléchargé la page à l’URL fournie et en a extrait le texte visible (HTML simplifié — pas d’exécution JavaScript côté site).',
-                'Winston analyse ce texte extrait de la même façon que si tu l’avais collé dans la zone « Texte ».',
-              ]
-            : undefined
+          : undefined
       if (error) why.unshift(...errLines.map((l) => `Attention — ${l}`))
-      return { tone: toneMap[v], title, subtitle: kind === 'audio' ? 'Voix → transcript → Winston' : undefined, why, pipeline }
+      return { tone: toneMap[v], title, subtitle: undefined, why, pipeline }
     }
 
     if (isWinstonResult(result) && !winston) {
@@ -296,18 +285,18 @@ export const INPUT_EXPLAIN_COPY: Record<MediaKindExplain, { title: string; bulle
   audio: {
     title: 'Voix — que va-t-on analyser ?',
     bullets: [
-      'Avec **fichier** : transcription (Groq, Hugging Face ou OpenAI) puis Winston sur le texte (pas l’audio brut).',
-      'Avec **URL Resemble** : détection deepfake côté Resemble — l’URL doit être en **HTTPS public** (Resemble télécharge le fichier).',
-      'Tu peux remplir l’URL seule (sans fichier) ou n’envoyer que le fichier : les deux flux sont distincts.',
+      'Avec **fichier** : transcription puis analyse Winston sur le texte obtenu.',
+      'Avec **URL Resemble** : détection côté Resemble — URL **HTTPS** publique.',
+      'Fichier ou URL seul : les deux modes sont distincts.',
     ],
   },
   text: {
     title: 'Texte — que va-t-on analyser ?',
     bullets: [
-      'Articles, posts réseaux, e-mails ou texte extrait d’un PDF/DOC : colle le contenu ici (pas d’upload de fichier binaire à l’étape 1).',
-      'Ou indique une **URL HTTPS** d’une page HTML : le serveur extrait le texte visible (sans exécuter le JS du site), puis Winston ou Pangram comme pour un collage.',
-      'Winston : score « humain » 0–100 et lisibilité ; complément automatique si le texte est trop court pour l’API.',
-      'Pangram : fractions + libellés ; si l’API renvoie des « windows », une liste met en évidence les passages les plus suspects.',
+      'Articles, posts, e-mails ou extrait : colle le contenu ici (pas de fichier binaire à cette étape).',
+      'Ou une URL HTTPS de page HTML : le serveur extrait le texte visible (sans exécuter le JS du site), puis Winston comme pour un collage.',
+      'Winston uniquement : score « humain » 0–100 et lisibilité ; complément côté serveur si le texte est trop court pour l’API.',
+      'Raccourcis « Exemple » : un texte personnel et un paragraphe type « corporate / IA » pour comparer les scores.',
     ],
   },
 }

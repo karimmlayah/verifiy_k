@@ -3,19 +3,14 @@ import './menacraft.css'
 import './verifyk-template.css'
 import VerifykCursor from './VerifykCursor'
 import VerifykMarquee from './VerifykMarquee'
+import { apiUrl } from './envApi'
 import { explainApiError, formatUserFacingError } from './formatError'
 import { ExplainableStatusCard, InputExplainBlock } from './ExplainablePanels'
 import { buildExplainableSnapshot } from './explainableLogic'
 import SightengineResultPanel from './SightengineResultPanel'
-import {
-  SIGHTENGINE_RESULT_LEGEND,
-  isSightengineResult,
-  summarizeSightengine,
-  type ScoreRow,
-} from './sightengineSummary'
+import { isSightengineResult, summarizeSightengine, type ScoreRow } from './sightengineSummary'
 import { isWinstonResult, summarizeWinston, winstonVerdict } from './winstonSummary'
 import {
-  PANGRAM_RESULT_LEGEND,
   extractPangramWindows,
   isPangramResult,
   pangramVerdict,
@@ -24,26 +19,22 @@ import {
   type PangramWindowRow,
 } from './pangramSummary'
 import ResembleDetectReport from './ResembleDetectReport'
-import { RESEMBLE_RESULT_LEGEND, isResembleResult, summarizeResemble } from './resembleSummary'
-import { WINSTON_LANGUAGE_OPTIONS, WINSTON_RESULT_LEGEND, winstonLanguageLabel } from './winstonMeta'
+import { isResembleResult, summarizeResemble } from './resembleSummary'
+import { WINSTON_LANGUAGE_OPTIONS, winstonLanguageLabel } from './winstonMeta'
 import TrustLensSection from './TrustLensSection'
 import SourceCredibilitySection from './SourceCredibilitySection'
 import UnifiedPostSection from './UnifiedPostSection'
-import {
-  buildPart1WhyOneLine,
-  fetchUrlAsFile,
-  JURY_EXPLAINER_LINES,
-  JURY_SAMPLE_IMAGE_URL,
-  JURY_SAMPLE_VIDEO_URL,
-  openPart1AuthenticityReport,
-} from './part1Helpers'
+import { buildPart1WhyOneLine, openPart1AuthenticityReport } from './part1Helpers'
 
 const WINSTON_MIN_SEND = 10
 const WINSTON_RECOMMENDED = 300
-const PANGRAM_MIN_SEND = 1
+
+/** Raccourcis démo : texte personnel vs paragraphe « corporate / IA » pour tester Winston. */
+const SAMPLE_TEXT_DEMO_HUMAN =
+  'Hello, I am Hazem. I am 22 years old and I come from Tunisia.'
+const SAMPLE_TEXT_DEMO_AI = `In today's interconnected landscape, organizations must leverage cutting-edge synergies to unlock sustainable value at scale. It is paramount to align stakeholder expectations while deploying robust, future-proof solutions that drive innovation forward. By harnessing data-driven insights, teams can optimize outcomes across the ecosystem and foster resilience in an ever-evolving digital environment.`
 
 type MediaKind = 'image' | 'video' | 'audio' | 'text'
-type TextAnalysisProvider = 'winston' | 'pangram'
 /** Texte : une seule source à la fois — collage brut ou page web. */
 type TextEntryMode = 'paste' | 'url'
 /** Image / vidéo : fichier local ou URL du média. */
@@ -69,7 +60,7 @@ const KIND_COPY: Record<MediaKind, { title: string; hint: string; accept: string
   },
   text: {
     title: 'Texte',
-    hint: 'Colle du texte ou donne une URL d’article/post (HTML). Winston ou Pangram — mêmes API qu’après collage (extraction serveur, pas de JS côté page).',
+    hint: 'Colle du texte ou une URL d’article/post (HTML). Analyse Winston AI uniquement (extraction serveur pour les URL).',
     accept: '',
   },
 }
@@ -82,6 +73,45 @@ function NavLogoHex() {
       </svg>
     </div>
   )
+}
+
+/** Ancres des quatre blocs produit — navigation par boutons (scroll JS). */
+const PART_NAV: readonly { id: string; n: 1 | 2 | 3 | 4; short: string }[] = [
+  { id: 'etape1', n: 1, short: 'Médias & texte' },
+  { id: 'partie2-trustlens', n: 2, short: 'Contexte CLIP' },
+  { id: 'partie3-source-credibility', n: 3, short: 'Crédibilité source' },
+  { id: 'partie4-detection-unifiee', n: 4, short: 'Synthèse IA' },
+]
+
+function scrollToVerifykSection(id: string) {
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+/** Met en surbrillance la partie dont la section est la plus visible à l’écran. */
+function useActivePartNav() {
+  const [activeIndex, setActiveIndex] = useState(0)
+  useEffect(() => {
+    const ids = PART_NAV.map((p) => p.id)
+    const els = ids.map((id) => document.getElementById(id)).filter((el): el is HTMLElement => Boolean(el))
+    if (els.length === 0) return
+    const io = new IntersectionObserver(
+      (entries) => {
+        let best: { idx: number; ratio: number } | null = null
+        for (const e of entries) {
+          if (!e.isIntersecting) continue
+          const idx = ids.indexOf((e.target as HTMLElement).id)
+          if (idx < 0) continue
+          const r = e.intersectionRatio
+          if (!best || r > best.ratio) best = { idx, ratio: r }
+        }
+        if (best) setActiveIndex(best.idx)
+      },
+      { root: null, rootMargin: '-10% 0px -52% 0px', threshold: [0, 0.08, 0.2, 0.35, 0.5] },
+    )
+    els.forEach((el) => io.observe(el))
+    return () => io.disconnect()
+  }, [])
+  return activeIndex
 }
 
 /** Lit le corps de la réponse ; évite un crash si le proxy renvoie du HTML ou du vide (API arrêtée). */
@@ -220,8 +250,8 @@ function WinstonResultBlock({ w }: { w: NonNullable<ReturnType<typeof summarizeW
             title="Plus le score est haut, plus Winston estime une rédaction humaine (indicatif)."
           >
             <div className="mc-ring-inner">{w.humanScore}%</div>
-          </div>
-          <div>
+        </div>
+        <div>
             <strong style={{ color: 'var(--mc-heading)', fontSize: '0.95rem' }}>Score humain (Winston AI)</strong>
             <p className="mc-muted" style={{ margin: '4px 0 0', fontSize: '0.82rem' }}>
               Probabilité estimée de contenu IA ~ {w.aiEstimate}&nbsp;% — outil indicatif.
@@ -246,6 +276,7 @@ function WinstonResultBlock({ w }: { w: NonNullable<ReturnType<typeof summarizeW
 }
 
 export default function App() {
+  const activePartIndex = useActivePartNav()
   const [kind, setKind] = useState<MediaKind>('image')
   const [file, setFile] = useState<File | null>(null)
   const [dragOver, setDragOver] = useState(false)
@@ -254,7 +285,6 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [apiHasKeys, setApiHasKeys] = useState<boolean | null>(null)
   const [apiHasWinston, setApiHasWinston] = useState<boolean | null>(null)
-  const [apiHasPangram, setApiHasPangram] = useState<boolean | null>(null)
   const [apiHasTranscription, setApiHasTranscription] = useState<boolean | null>(null)
   const [apiHasResemble, setApiHasResemble] = useState<boolean | null>(null)
   const [resembleUrl, setResembleUrl] = useState('')
@@ -265,32 +295,23 @@ export default function App() {
   const [audioEntryMode, setAudioEntryMode] = useState<AudioEntryMode>('file')
   const [textInput, setTextInput] = useState('')
   const [textLanguage, setTextLanguage] = useState('auto')
-  const [textProvider, setTextProvider] = useState<TextAnalysisProvider>('winston')
-  const [compareSeResult, setCompareSeResult] = useState<unknown>(null)
-  const [compareSeLoading, setCompareSeLoading] = useState(false)
-  const [juryExplainerVisible, setJuryExplainerVisible] = useState(false)
-  const [jurySampleLoading, setJurySampleLoading] = useState<false | 'image' | 'video'>(false)
-
   useEffect(() => {
-    fetch('/api/health')
+    fetch(apiUrl('/api/health'))
       .then(async (r) => {
         try {
           const data = (await readJsonBody(r)) as {
             hasKeys?: boolean
             hasWinston?: boolean
-            hasPangram?: boolean
             hasResemble?: boolean
             hasTranscription?: boolean
           }
           setApiHasKeys(Boolean(data?.hasKeys))
           setApiHasWinston(Boolean(data?.hasWinston))
-          setApiHasPangram(Boolean(data?.hasPangram))
           setApiHasResemble(Boolean(data?.hasResemble))
           setApiHasTranscription(Boolean(data?.hasTranscription))
         } catch {
           setApiHasKeys(false)
           setApiHasWinston(false)
-          setApiHasPangram(false)
           setApiHasResemble(false)
           setApiHasTranscription(false)
         }
@@ -298,7 +319,6 @@ export default function App() {
       .catch(() => {
         setApiHasKeys(false)
         setApiHasWinston(false)
-        setApiHasPangram(false)
         setApiHasResemble(false)
         setApiHasTranscription(false)
       })
@@ -309,7 +329,6 @@ export default function App() {
     if (f) setMediaSourceUrl('')
     setResult(null)
     setError(null)
-    setCompareSeResult(null)
   }, [])
 
   const runAnalyzeRequest = useCallback((r: Response, data: unknown) => {
@@ -329,62 +348,34 @@ export default function App() {
     }
   }, [])
 
-  const runCompareSightengine = useCallback(async () => {
-    if (!file || (kind !== 'image' && kind !== 'video')) return
-    setCompareSeLoading(true)
-    setCompareSeResult(null)
-    setError(null)
-    try {
-      const fd = new FormData()
-      fd.append('kind', kind)
-      fd.append('file', file)
-      fd.append('sightengine_models', 'genai')
-      const r = await fetch('/api/analyze', { method: 'POST', body: fd })
-      const data = await readJsonBody(r)
-      setCompareSeResult(data)
-      if (!r.ok) {
-        const body = data as Record<string, unknown>
-        const msg = formatUserFacingError(body)
-        const base = msg && msg !== '{}' ? msg : `Erreur HTTP ${r.status}`
-        setError(`Comparaison : ${base}`)
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setCompareSeLoading(false)
-    }
-  }, [file, kind])
-
   const analyze = useCallback(async () => {
     setLoading(true)
     setError(null)
     setResult(null)
-    setCompareSeResult(null)
     try {
       if (kind === 'text') {
         const fromUrl = textEntryMode === 'url'
         const urlTrim = textSourceUrl.trim()
         const t = textInput.trim()
-        const minSend = textProvider === 'pangram' ? PANGRAM_MIN_SEND : WINSTON_MIN_SEND
         if (fromUrl) {
           if (!urlTrim) {
             setError('Colle une URL HTTPS de page (article ou post) à analyser.')
             setLoading(false)
             return
           }
-        } else if (t.length < minSend) {
-          setError(textProvider === 'pangram' ? 'Saisis au moins un caractère.' : `Saisis au moins ${WINSTON_MIN_SEND} caractères.`)
+        } else if (t.length < WINSTON_MIN_SEND) {
+          setError(`Saisis au moins ${WINSTON_MIN_SEND} caractères.`)
           setLoading(false)
           return
         }
-        const r = await fetch('/api/analyze-text', {
+        const r = await fetch(apiUrl('/api/analyze-text'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             text: fromUrl ? '' : t,
             source_url: fromUrl ? urlTrim : undefined,
             language: textLanguage,
-            provider: textProvider,
+            provider: 'winston',
           }),
         })
         const data = await readJsonBody(r)
@@ -411,7 +402,7 @@ export default function App() {
           } else {
             if (file) fd.append('file', file)
           }
-          const r = await fetch('/api/analyze', { method: 'POST', body: fd })
+          const r = await fetch(apiUrl('/api/analyze'), { method: 'POST', body: fd })
           const data = await readJsonBody(r)
           runAnalyzeRequest(r, data)
         } else {
@@ -433,7 +424,7 @@ export default function App() {
           } else if (file) {
             fd.append('file', file)
           }
-          const r = await fetch('/api/analyze', { method: 'POST', body: fd })
+          const r = await fetch(apiUrl('/api/analyze'), { method: 'POST', body: fd })
           const data = await readJsonBody(r)
           runAnalyzeRequest(r, data)
         }
@@ -465,7 +456,6 @@ export default function App() {
     mediaEntryMode,
     textInput,
     textLanguage,
-    textProvider,
     runAnalyzeRequest,
   ])
 
@@ -481,31 +471,8 @@ export default function App() {
   const showPangramWindows = Boolean(showPangram && pangramWindows.length > 0)
   const showResemble = Boolean(resemble && !error)
 
-  const compareSummary = compareSeResult ? summarizeSightengine(compareSeResult) : null
-  const showCompareBlock = Boolean(
-    (kind === 'image' || kind === 'video') &&
-      showSightenginePanel &&
-      compareSeResult &&
-      isSightengineResult(compareSeResult) &&
-      compareSummary?.ok &&
-      compareSummary.rows.length > 0,
-  )
-
   const whyLine =
     !loading && !error && result != null ? buildPart1WhyOneLine(kind, result, pangramWindows) : null
-
-  const sightModelsMain =
-    result &&
-    typeof result === 'object' &&
-    typeof (result as { menacraft_sightengine_models?: string }).menacraft_sightengine_models === 'string'
-      ? (result as { menacraft_sightengine_models: string }).menacraft_sightengine_models.trim()
-      : null
-  const sightModelsCompare =
-    compareSeResult &&
-    typeof compareSeResult === 'object' &&
-    typeof (compareSeResult as { menacraft_sightengine_models?: string }).menacraft_sightengine_models === 'string'
-      ? (compareSeResult as { menacraft_sightengine_models: string }).menacraft_sightengine_models.trim()
-      : null
 
   useEffect(() => {
     if (loading || error || result == null || !isResembleResult(result)) return
@@ -531,25 +498,6 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [loading, error, result])
 
-  const indicatorLegend =
-    kind === 'audio'
-      ? isResembleResult(result)
-        ? RESEMBLE_RESULT_LEGEND
-        : WINSTON_RESULT_LEGEND
-      : isPangramResult(result)
-        ? PANGRAM_RESULT_LEGEND
-        : isWinstonResult(result)
-          ? WINSTON_RESULT_LEGEND
-          : textProvider === 'pangram'
-            ? PANGRAM_RESULT_LEGEND
-            : WINSTON_RESULT_LEGEND
-  const resultPanelLegend =
-    kind === 'image' || kind === 'video' ? SIGHTENGINE_RESULT_LEGEND : indicatorLegend
-  const winstonPadded = Boolean(
-    result &&
-      typeof result === 'object' &&
-      (result as { menacraft_winston_text_padded?: boolean }).menacraft_winston_text_padded,
-  )
   const part1FetchedTextUrl =
     result &&
     typeof result === 'object' &&
@@ -564,32 +512,9 @@ export default function App() {
       : ''
   const explainSnapshot =
     !loading && (result != null || (error != null && error !== ''))
-      ? buildExplainableSnapshot(
-          kind,
-          textProvider,
-          result,
-          error,
-          summary,
-          winston,
-          pangram,
-          winstonPadded,
-        )
+      ? buildExplainableSnapshot(kind, 'winston', result, error, summary, winston, pangram)
       : null
   const showLegacyErrorBanner = Boolean(error) && explainSnapshot?.tone !== 'error'
-  const audioTranscript =
-    result &&
-    typeof result === 'object' &&
-    typeof (result as { menacraft_audio_transcript?: string }).menacraft_audio_transcript === 'string'
-      ? (result as { menacraft_audio_transcript: string }).menacraft_audio_transcript
-      : null
-  const transcriptionProviderLabel = (() => {
-    if (!result || typeof result !== 'object') return null
-    const p = (result as { menacraft_transcription_provider?: string }).menacraft_transcription_provider
-    if (p === 'groq') return 'Groq'
-    if (p === 'huggingface') return 'Hugging Face'
-    if (p === 'openai') return 'OpenAI'
-    return null
-  })()
 
   return (
     <div className="mc-app vk-app">
@@ -611,28 +536,36 @@ export default function App() {
             <NavLogoHex />
             Verify<span className="vk-logo-accent">k</span>
           </a>
-          <ul className="vk-nav-links">
-            <li>
-              <a href="#vision">Produit</a>
-            </li>
-            <li>
-              <a href="#etape1">Médias</a>
-            </li>
-            <li>
-              <a href="#partie2-trustlens">Contexte</a>
-            </li>
-            <li>
-              <a href="#partie3-source-credibility">Source</a>
-            </li>
-            <li>
-              <a href="#suite">Feuille de route</a>
-            </li>
-          </ul>
-          <button
-            type="button"
-            className="vk-nav-cta"
-            onClick={() => document.getElementById('etape1')?.scrollIntoView({ behavior: 'smooth' })}
-          >
+          <div className="vk-nav-cluster">
+            <div className="vk-nav-parts" role="tablist" aria-label="Parties Verifyk">
+              {PART_NAV.map((p, i) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activePartIndex === i}
+                  className={`vk-nav-part-btn${activePartIndex === i ? ' is-active' : ''}`}
+                  onClick={() => scrollToVerifykSection(p.id)}
+                >
+                  <span className="vk-nav-part-num">{p.n}</span>
+                  <span className="vk-nav-part-label">{p.short}</span>
+                </button>
+              ))}
+            </div>
+            <ul className="vk-nav-links vk-nav-links-meta">
+              <li>
+                <button type="button" className="vk-nav-text-btn" onClick={() => scrollToVerifykSection('vision')}>
+                  Produit
+                </button>
+              </li>
+              <li>
+                <button type="button" className="vk-nav-text-btn" onClick={() => scrollToVerifykSection('suite')}>
+                  Feuille de route
+                </button>
+              </li>
+            </ul>
+          </div>
+          <button type="button" className="vk-nav-cta" onClick={() => scrollToVerifykSection('etape1')}>
             Analyser
           </button>
         </div>
@@ -670,13 +603,13 @@ export default function App() {
             >
               Lancer une analyse
             </button>
-            <button
+        <button
               type="button"
               className="vk-btn-cut vk-btn-cut-ghost"
               onClick={() => document.getElementById('vision')?.scrollIntoView({ behavior: 'smooth' })}
-            >
+        >
               Comment ça marche
-            </button>
+        </button>
           </div>
           <div className="vk-hero-stats" role="list">
             <div className="vk-stat" role="listitem">
@@ -830,9 +763,7 @@ export default function App() {
             </div>
           )}
 
-          {(((kind === 'text' && textProvider === 'winston') ||
-            (kind === 'audio' && audioEntryMode === 'file')) &&
-            apiHasWinston === false) && (
+          {((kind === 'text' || (kind === 'audio' && audioEntryMode === 'file')) && apiHasWinston === false) && (
             <div className="mc-banner mc-banner-warn" role="status">
               <strong>Winston AI.</strong> Ajoute <code className="mc-inline-code">WINSTON_API_KEY</code> dans{' '}
               <code className="mc-inline-code">.env</code> (clé API depuis{' '}
@@ -852,15 +783,7 @@ export default function App() {
               </a>
               ). Optionnel : <code className="mc-inline-code">RESEMBLE_AUTH_STYLE=token</code> si ton compte utilise{' '}
               <code className="mc-inline-code">Authorization: Token …</code> au lieu de Bearer.
-            </div>
-          )}
-
-          {kind === 'text' && textProvider === 'pangram' && apiHasPangram === false && (
-            <div className="mc-banner mc-banner-warn" role="status">
-              <strong>Pangram Labs.</strong> Ajoute <code className="mc-inline-code">PANGRAM_API_KEY</code> dans{' '}
-              <code className="mc-inline-code">.env</code> (en-tête <code className="mc-inline-code">x-api-key</code>, endpoint{' '}
-              <code className="mc-inline-code">text.api.pangramlabs.com/v3</code>), puis redémarre l’API.
-            </div>
+        </div>
           )}
 
           {kind === 'audio' && audioEntryMode === 'file' && Boolean(file) && apiHasTranscription === false && (
@@ -911,8 +834,6 @@ export default function App() {
                       }
                       setResult(null)
                       setError(null)
-                      setCompareSeResult(null)
-                      setJuryExplainerVisible(false)
                     }}
                   >
                     {KIND_COPY[k].title}
@@ -920,99 +841,11 @@ export default function App() {
                 ))}
               </div>
               <p className="mc-muted mc-kind-hint">{KIND_COPY[kind].hint}</p>
-              <InputExplainBlock kind={kind} textProvider={textProvider} />
-
-              {(kind === 'image' || kind === 'video') && (
-                <div className="mc-jury-demo-block" style={{ marginTop: 14 }}>
-                  <p className="mc-muted" style={{ fontSize: '0.85rem', marginBottom: 8 }}>
-                    <strong>Démo jury (~60 s)</strong> — charge un média d’exemple depuis le réseau ; trois lignes rappellent ce
-                    que mesure le pipeline (voir aussi la clé des indicateurs à droite).
-                  </p>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="mc-btn mc-btn-ghost"
-                      disabled={loading || jurySampleLoading !== false}
-                      onClick={async () => {
-                        setJuryExplainerVisible(true)
-                        setJurySampleLoading('image')
-                        setMediaEntryMode('file')
-                        setError(null)
-                        try {
-                          const f = await fetchUrlAsFile(JURY_SAMPLE_IMAGE_URL, 'demo-jury-image.jpg', 'image/jpeg')
-                          onFile(f)
-                        } catch (e) {
-                          setError(e instanceof Error ? e.message : String(e))
-                        } finally {
-                          setJurySampleLoading(false)
-                        }
-                      }}
-                    >
-                      {jurySampleLoading === 'image' ? 'Téléchargement…' : 'Échantillon image'}
-                    </button>
-                    <button
-                      type="button"
-                      className="mc-btn mc-btn-ghost"
-                      disabled={loading || jurySampleLoading !== false}
-                      onClick={async () => {
-                        setJuryExplainerVisible(true)
-                        setJurySampleLoading('video')
-                        setMediaEntryMode('file')
-                        setError(null)
-                        try {
-                          const f = await fetchUrlAsFile(
-                            JURY_SAMPLE_VIDEO_URL,
-                            'demo-jury-video.webm',
-                            'video/webm',
-                          )
-                          onFile(f)
-                        } catch (e) {
-                          setError(e instanceof Error ? e.message : String(e))
-                        } finally {
-                          setJurySampleLoading(false)
-                        }
-                      }}
-                    >
-                      {jurySampleLoading === 'video' ? 'Téléchargement…' : 'Échantillon vidéo court'}
-                    </button>
-                  </div>
-                  {juryExplainerVisible ? (
-                    <ul className="mc-muted" style={{ fontSize: '0.82rem', marginTop: 10, paddingLeft: 18 }}>
-                      {JURY_EXPLAINER_LINES.map((line, i) => (
-                        <li key={i} style={{ marginBottom: 6 }}>
-                          {line}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
-              )}
+              <InputExplainBlock kind={kind} />
 
               {kind === 'text' ? (
                 <div className="mc-text-wrap">
-                  <fieldset className="mc-text-provider-fieldset">
-                    <legend className="mc-muted" style={{ fontSize: '0.85rem', marginBottom: 8 }}>
-                      Fournisseur d’analyse texte
-                    </legend>
-                    <div className="mc-media-tabs mc-media-tabs-inline" role="group" aria-label="Fournisseur texte">
-                      <button
-                        type="button"
-                        className={`mc-pill${textProvider === 'winston' ? ' is-active' : ''}`}
-                        onClick={() => setTextProvider('winston')}
-                      >
-                        Winston AI
-                      </button>
-                      <button
-                        type="button"
-                        className={`mc-pill${textProvider === 'pangram' ? ' is-active' : ''}`}
-                        onClick={() => setTextProvider('pangram')}
-                      >
-                        Pangram Labs
-                      </button>
-                    </div>
-                  </fieldset>
-
-                  <fieldset className="mc-text-provider-fieldset" style={{ marginTop: 12 }}>
+                  <fieldset className="mc-text-provider-fieldset" style={{ marginTop: 0 }}>
                     <legend className="mc-muted" style={{ fontSize: '0.85rem', marginBottom: 8 }}>
                       Source du texte (une option)
                     </legend>
@@ -1047,25 +880,45 @@ export default function App() {
                         className="mc-textarea"
                         value={textInput}
                         onChange={(e) => setTextInput(e.target.value)}
-                        placeholder={
-                          textProvider === 'pangram'
-                            ? 'Colle ici le texte brut : article, post, mail, extrait PDF… (courts textes acceptés).'
-                            : `Colle ici le texte brut du document ou post (minimum ${WINSTON_MIN_SEND} caractères ; ${WINSTON_RECOMMENDED}+ recommandé)…`
-                        }
+                        placeholder={`Colle ici le texte brut du document ou post (minimum ${WINSTON_MIN_SEND} caractères ; ${WINSTON_RECOMMENDED}+ recommandé)…`}
                         rows={12}
                         maxLength={150_000}
                         aria-label="Texte brut à analyser"
                       />
+                      <div className="mc-text-shortcuts" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                        <button
+                          type="button"
+                          className="mc-btn mc-btn-ghost"
+                          disabled={loading}
+                          onClick={() => {
+                            setTextEntryMode('paste')
+                            setTextSourceUrl('')
+                            setTextInput(SAMPLE_TEXT_DEMO_HUMAN)
+                            setError(null)
+                          }}
+                        >
+                          Exemple : Hazem (texte personnel)
+                        </button>
+                        <button
+                          type="button"
+                          className="mc-btn mc-btn-ghost"
+                          disabled={loading}
+                          onClick={() => {
+                            setTextEntryMode('paste')
+                            setTextSourceUrl('')
+                            setTextInput(SAMPLE_TEXT_DEMO_AI)
+                            setError(null)
+                          }}
+                        >
+                          Exemple : paragraphe style IA
+                        </button>
+                      </div>
                       <p className="mc-text-meta">
                         {textInput.length} caractères
-                        {textProvider === 'winston' && textInput.trim().length < WINSTON_MIN_SEND && textInput.length > 0
+                        {textInput.trim().length < WINSTON_MIN_SEND && textInput.length > 0
                           ? ` — minimum ${WINSTON_MIN_SEND} car.`
-                          : textProvider === 'pangram' && textInput.trim().length < 1 && textInput.length > 0
-                            ? ' — saisir au moins un caractère'
-                            : ''}
-                        {textProvider === 'winston' &&
-                        textInput.trim().length > 0 &&
-                        textInput.trim().length < WINSTON_RECOMMENDED
+                          : ''}
+                        {textInput.trim().length > 0 && textInput.trim().length < WINSTON_RECOMMENDED
                           ? ` — sous ${WINSTON_RECOMMENDED} car., Winston complète côté serveur si besoin (score moins fiable)`
                           : ''}
                       </p>
@@ -1087,46 +940,44 @@ export default function App() {
                       </label>
                       <p className="mc-muted" style={{ fontSize: '0.82rem', marginTop: 6, marginBottom: 0 }}>
                         Le serveur télécharge la page, extrait le texte visible (HTML sans exécuter le JavaScript), puis envoie ce
-                        texte à {textProvider === 'pangram' ? 'Pangram' : 'Winston'} — même analyse que pour le collage brut.
+                        texte à Winston — même analyse que pour le collage brut.
                       </p>
                     </>
                   )}
 
-                  {textProvider === 'winston' && (
-                    <details className="mc-winston-details">
-                      <summary>Langues prises en charge et réglage</summary>
-                      <div className="mc-winston-details-body">
-                        <p className="mc-muted mc-winston-details-lead">
-                          L’API Winston analyse le texte dans l’une des langues ci-dessous. Choisis{' '}
-                          <strong>détection automatique</strong> pour laisser le modèle inférer la langue, ou force un code si
-                          le contenu est mixte ou ambigu.
-                        </p>
-                        <div className="mc-lang-chips" aria-label="Langues prises en charge par Winston">
-                          {WINSTON_LANGUAGE_OPTIONS.filter((o) => o.code !== 'auto').map((o) => (
-                            <span key={o.code} className="mc-lang-chip">
-                              <span className="mc-lang-chip-code">{o.code}</span>
-                              <span className="mc-lang-chip-label">{o.label}</span>
-                            </span>
-                          ))}
-                        </div>
-                        <label className="mc-select-label">
-                          <span>Langue envoyée à Winston</span>
-                          <select
-                            className="mc-select"
-                            value={textLanguage}
-                            onChange={(e) => setTextLanguage(e.target.value)}
-                            aria-label="Langue pour l’analyse Winston"
-                          >
-                            {WINSTON_LANGUAGE_OPTIONS.map((o) => (
-                              <option key={o.code} value={o.code}>
-                                {o.code === 'auto' ? o.label : `${o.label} (${o.code})`}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                  <details className="mc-winston-details">
+                    <summary>Langues prises en charge et réglage</summary>
+                    <div className="mc-winston-details-body">
+                      <p className="mc-muted mc-winston-details-lead">
+                        L’API Winston analyse le texte dans l’une des langues ci-dessous. Choisis{' '}
+                        <strong>détection automatique</strong> pour laisser le modèle inférer la langue, ou force un code si le
+                        contenu est mixte ou ambigu.
+                      </p>
+                      <div className="mc-lang-chips" aria-label="Langues prises en charge par Winston">
+                        {WINSTON_LANGUAGE_OPTIONS.filter((o) => o.code !== 'auto').map((o) => (
+                          <span key={o.code} className="mc-lang-chip">
+                            <span className="mc-lang-chip-code">{o.code}</span>
+                            <span className="mc-lang-chip-label">{o.label}</span>
+                          </span>
+                        ))}
                       </div>
-                    </details>
-                  )}
+                      <label className="mc-select-label">
+                        <span>Langue envoyée à Winston</span>
+                        <select
+                          className="mc-select"
+                          value={textLanguage}
+                          onChange={(e) => setTextLanguage(e.target.value)}
+                          aria-label="Langue pour l’analyse Winston"
+                        >
+                          {WINSTON_LANGUAGE_OPTIONS.map((o) => (
+                            <option key={o.code} value={o.code}>
+                              {o.code === 'auto' ? o.label : `${o.label} (${o.code})`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  </details>
 
                   <div className={`mc-scan-bar${loading ? ' is-visible' : ''}`}>
                     <div />
@@ -1328,7 +1179,7 @@ export default function App() {
                   (kind === 'text'
                     ? textEntryMode === 'url'
                       ? !textSourceUrl.trim()
-                      : textInput.trim().length < (textProvider === 'pangram' ? PANGRAM_MIN_SEND : WINSTON_MIN_SEND)
+                      : textInput.trim().length < WINSTON_MIN_SEND
                     : kind === 'audio'
                       ? audioEntryMode === 'resemble_url'
                         ? !resembleUrl.trim()
@@ -1341,9 +1192,7 @@ export default function App() {
                 {loading
                   ? 'Analyse en cours…'
                   : kind === 'text'
-                    ? textProvider === 'pangram'
-                      ? 'Analyser le texte (Pangram Labs)'
-                      : 'Analyser le texte (Winston AI)'
+                    ? 'Analyser le texte (Winston AI)'
                     : kind === 'audio'
                       ? audioEntryMode === 'resemble_url'
                         ? 'Analyser avec Resemble (URL)'
@@ -1385,14 +1234,6 @@ export default function App() {
 
             <div className="mc-panel">
               <h3>2. Résultat</h3>
-              <p className="mc-muted">
-                Statut explicite, parcours de traitement et « pourquoi » — plus scores et JSON brut.
-              </p>
-
-              <div className="mc-banner mc-banner-warn mc-part1-limits" role="note" style={{ fontSize: '0.82rem' }}>
-                <strong>Limites :</strong> nous ne capturons pas le sens contextuel complet ni les intentions — seulement des
-                scores techniques renvoyés par les API (à interpréter, pas à opposer comme preuve unique).
-              </div>
 
               {explainSnapshot ? <ExplainableStatusCard snapshot={explainSnapshot} /> : null}
 
@@ -1427,20 +1268,6 @@ export default function App() {
                 </div>
               ) : null}
 
-              <details className="mc-winston-details mc-winston-details-legend">
-                <summary>Clé des indicateurs (pourquoi ces métriques ?)</summary>
-                <div className="mc-winston-details-body">
-                  <div className="mc-legend">
-                    {resultPanelLegend.map((item) => (
-                        <div key={item.title} className="mc-legend-item">
-                          <strong>{item.title}</strong>
-                          <p>{item.body}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </details>
-
               {showLegacyErrorBanner && error != null && error !== '' && (
                 <div className="mc-banner mc-banner-error" role="alert">
                   {explainApiError(formatUserFacingError(error))}
@@ -1449,17 +1276,10 @@ export default function App() {
 
               {result != null &&
                 typeof result === 'object' &&
-                typeof (result as { menacraft_note?: string }).menacraft_note === 'string' && (
+                typeof (result as { menacraft_note?: string }).menacraft_note === 'string' &&
+                !isWinstonResult(result) && (
                   <div className="mc-banner mc-banner-info" role="status">
                     {(result as { menacraft_note: string }).menacraft_note}
-                  </div>
-                )}
-
-              {result != null &&
-                typeof result === 'object' &&
-                Boolean((result as { menacraft_winston_text_padded?: boolean }).menacraft_winston_text_padded) && (
-                  <div className="mc-banner mc-banner-warn" role="status">
-                    Texte complété côté serveur (longueur minimale Winston / marge de comptage API). Le score reste indicatif.
                   </div>
                 )}
 
@@ -1472,13 +1292,11 @@ export default function App() {
                   {kind === 'text'
                     ? textEntryMode === 'url'
                       ? 'Téléchargement de la page, extraction du texte, puis analyse…'
-                      : textProvider === 'pangram'
-                        ? 'Envoi du texte à Pangram Labs (text.api.pangramlabs.com)…'
-                        : 'Envoi du texte à Winston AI (api.gowinston.ai)…'
+                      : 'Envoi du texte à Winston AI (api.gowinston.ai)…'
                     : kind === 'audio'
                       ? audioEntryMode === 'resemble_url'
                         ? 'Envoi de l’URL à Resemble AI (app.resemble.ai)…'
-                        : 'Transcription (Groq / Hugging Face / OpenAI), puis analyse Winston…'
+                        : 'Traitement de l’audio…'
                       : kind === 'video'
                         ? mediaEntryMode === 'url'
                           ? 'Téléchargement de la vidéo, extraction d’une frame (ffmpeg), puis Sightengine…'
@@ -1495,94 +1313,30 @@ export default function App() {
 
               {showResemble && isResembleResult(result) ? <ResembleDetectReport data={result} /> : null}
 
-              {showWinston && winston && (
-                <>
-                  {audioTranscript ? (
-                    <div className="mc-transcript-card" role="region" aria-label="Transcription audio">
-                      <strong className="mc-transcript-title">
-                        Transcription{transcriptionProviderLabel ? ` (${transcriptionProviderLabel})` : ''}
-                      </strong>
-                      <p className="mc-transcript-body">{audioTranscript}</p>
-                    </div>
-                  ) : null}
-                  <WinstonResultBlock w={winston} />
-                </>
-              )}
+              {showWinston && winston && <WinstonResultBlock w={winston} />}
 
               {showScores && (
                 <>
-                  <div className="mc-score-grid">
+                  <div
+                    id={showSightenginePanel ? 'mc-sightengine-report-anchor' : undefined}
+                    className={`mc-score-grid${showSightenginePanel ? ' mc-score-grid--sightengine-focus' : ''}`}
+                    aria-label="Scores Sightengine"
+                  >
                     {summary!.rows.map((row) => (
                       <ScoreCard key={row.key} row={row} />
                     ))}
                   </div>
                   <p className="mc-score-footnote">
-                    Probabilités renvoyées par Sightengine (0–100 %). Plus la valeur est élevée, plus le modèle est confiant
-                    pour ce signal.
+                    {showSightenginePanel
+                      ? 'Probabilités modèle (0–100 %). Plus la valeur est élevée, plus le signal est marqué pour ce type de contenu.'
+                      : 'Probabilités renvoyées par Sightengine (0–100 %). Plus la valeur est élevée, plus le modèle est confiant pour ce signal.'}
                   </p>
                 </>
               )}
 
               {showSightenginePanel && summary ? <SightengineResultPanel data={result} summary={summary} /> : null}
 
-              {showSightenginePanel && file && kind !== 'text' && kind !== 'audio' ? (
-                <div style={{ marginTop: 14 }}>
-                  <p className="mc-muted" style={{ fontSize: '0.82rem', marginBottom: 8 }}>
-                    <strong>Même fichier, autre jeu de modèles</strong> : relancer Sightengine avec{' '}
-                    <code className="mc-inline-code">genai</code> seul (sans{' '}
-                    <code className="mc-inline-code">deepfake</code>) pour montrer que l’outil{' '}
-                    <em>interprète</em> les signaux — pas seulement un blocage binaire.
-                  </p>
-                  <button
-                    type="button"
-                    className="mc-btn mc-btn-ghost"
-                    onClick={runCompareSightengine}
-                    disabled={loading || compareSeLoading}
-                  >
-                    {compareSeLoading ? 'Comparaison en cours…' : 'Comparer (genai seul, sans deepfake)'}
-                  </button>
-                </div>
-              ) : null}
-
-              {showCompareBlock && compareSummary ? (
-                <div className="mc-compare-sightengine" style={{ marginTop: 16 }} role="region" aria-label="Comparaison Sightengine">
-                  <h4 className="mc-pangram-windows-title" style={{ marginBottom: 8 }}>
-                    Comparaison avant / après filtre modèles
-                  </h4>
-                  <p className="mc-muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
-                    Gauche :{' '}
-                    <code className="mc-inline-code">{sightModelsMain ?? 'genai,deepfake'}</code> · Droite :{' '}
-                    <code className="mc-inline-code">{sightModelsCompare ?? 'genai'}</code>
-                  </p>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '1fr 1fr',
-                      gap: 12,
-                      alignItems: 'start',
-                    }}
-                  >
-                    <div>
-                      <strong style={{ fontSize: '0.85rem' }}>Analyse principale</strong>
-                      <div className="mc-score-grid" style={{ marginTop: 8 }}>
-                        {summary!.rows.map((row) => (
-                          <ScoreCard key={`m-${row.key}`} row={row} />
-                        ))}
-                      </div>
-                    </div>
-                    <div>
-                      <strong style={{ fontSize: '0.85rem' }}>Sans modèle deepfake</strong>
-                      <div className="mc-score-grid" style={{ marginTop: 8 }}>
-                        {compareSummary.rows.map((row) => (
-                          <ScoreCard key={`c-${row.key}`} row={row} />
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ) : null}
-
-              {result != null && !loading && !error ? (
+              {result != null && !loading && !error && !showSightenginePanel ? (
                 <div style={{ marginTop: 12, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   <button
                     type="button"
@@ -1593,9 +1347,9 @@ export default function App() {
                         fileName: file?.name ?? null,
                         whyLine,
                         resultJson: result,
-                        compareJson: compareSeResult,
-                        modelsMain: sightModelsMain,
-                        modelsCompare: sightModelsCompare,
+                        compareJson: null,
+                        modelsMain: null,
+                        modelsCompare: null,
                       })
                     }
                   >
@@ -1615,7 +1369,7 @@ export default function App() {
                 </p>
               ) : null}
 
-              {result != null ? (
+              {result != null && !showSightenginePanel ? (
                 <details className="mc-json-details">
                   <summary>Réponse JSON complète</summary>
                   <pre className="mc-json">{JSON.stringify(result, null, 2)}</pre>
@@ -1638,8 +1392,8 @@ export default function App() {
               Verifyk : file d’attente vidéo, rappels asynchrones, et raffinement du score global — la{' '}
               <a href="#partie4-detection-unifiee">synthèse partie 4</a> pose déjà la base multi-signaux sur une URL.
             </p>
-          </div>
-        </section>
+        </div>
+      </section>
 
         <section className="vk-cta" aria-labelledby="vk-cta-title">
           <h2 id="vk-cta-title">
@@ -1652,7 +1406,7 @@ export default function App() {
             type="button"
             className="vk-btn-cut vk-btn-cut-primary"
             style={{ fontSize: '0.82rem', padding: '17px 40px' }}
-            onClick={() => document.getElementById('etape1')?.scrollIntoView({ behavior: 'smooth' })}
+            onClick={() => scrollToVerifykSection('etape1')}
           >
             Ouvrir le studio
           </button>
@@ -1661,11 +1415,14 @@ export default function App() {
         <footer className="vk-footer">
           <p className="vk-footer-copy">© {new Date().getFullYear()} Verifyk — la vérité technique se construit par étapes.</p>
           <div className="vk-footer-links">
-            <a href="#etape1">Médias</a>
-            <a href="#partie2-trustlens">Contexte</a>
-            <a href="#partie3-source-credibility">Source</a>
-            <a href="#partie4-detection-unifiee">Synthèse IA</a>
-            <a href="#vision">Produit</a>
+            {PART_NAV.map((p) => (
+              <button key={p.id} type="button" className="vk-footer-nav-btn" onClick={() => scrollToVerifykSection(p.id)}>
+                {p.n}. {p.short}
+              </button>
+            ))}
+            <button type="button" className="vk-footer-nav-btn" onClick={() => scrollToVerifykSection('vision')}>
+              Produit
+            </button>
           </div>
         </footer>
       </div>

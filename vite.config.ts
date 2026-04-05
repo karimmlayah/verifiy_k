@@ -30,9 +30,12 @@ export default defineConfig(({ mode }) => {
       rewrite: (path: string) => path.replace(/^\/source-cred/, ''),
     },
   }
+  const capacitor = process.env.CAP_BUILD === '1'
   return {
+    base: capacitor ? './' : '/',
     plugins: [react()],
-    server: { proxy: apiProxy },
-    preview: { proxy: apiProxy },
+    // Tunnels (ngrok, etc.) : sans ça, GET / → 403 « host is not allowed »
+    server: { proxy: apiProxy, allowedHosts: true },
+    preview: { proxy: apiProxy, allowedHosts: true },
   }
 })

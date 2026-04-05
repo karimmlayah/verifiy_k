@@ -8,15 +8,6 @@ export type Part1MediaKind = 'image' | 'video' | 'audio' | 'text'
 export const JURY_SAMPLE_IMAGE_URL =
   'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3a/Cat03.jpg/640px-Cat03.jpg'
 
-export const JURY_SAMPLE_VIDEO_URL =
-  'https://upload.wikimedia.org/wikipedia/commons/transcoded/1/1c/Cat_meowing.ogv/Cat_meowing.ogv.240p.vp9.webm'
-
-export const JURY_EXPLAINER_LINES: string[] = [
-  'Image ou vidéo : Sightengine estime des probabilités « contenu généré par IA » et « manipulation de visage » (deepfake) — pas le sens du message ni l’intention.',
-  'Vidéo : une seule frame est analysée (instantané) ; le texte du post n’est pas lu ici (voir Partie 2 — CLIP, Partie 3 — source).',
-  'Les pourcentages sont des indices statistiques à croiser avec le contexte : l’outil interprète et quantifie ; la décision reste humaine.',
-]
-
 function topTwoSightengineRows(rows: ScoreRow[]): [ScoreRow, ScoreRow] | [ScoreRow] | [] {
   if (!rows.length) return []
   const sorted = [...rows].sort((a, b) => b.percent - a.percent)

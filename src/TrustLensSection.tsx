@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { apiUrl } from './envApi'
+import { friendlyFetchError } from './fetchErrors'
 import { fetchUrlAsFile, JURY_SAMPLE_IMAGE_URL } from './part1Helpers'
 
 type TrustLensExtracted = {
@@ -69,6 +71,19 @@ async function readJson(r: Response): Promise<unknown> {
   }
 }
 
+/** Extrait le texte Groq quel que soit le nom de champ renvoyé (snake_case / camelCase). */
+function extractClipDevilText(data: Record<string, unknown>): string {
+  const keys = ['clip_devil', 'clipDevil', 'message', 'text', 'content'] as const
+  for (const k of keys) {
+    const v = data[k]
+    if (typeof v === 'string') {
+      const t = v.trim()
+      if (t) return t
+    }
+  }
+  return ''
+}
+
 function detailMessage(data: Record<string, unknown>, status: number): string {
   const d = data.detail
   if (typeof d === 'string') return d
@@ -119,9 +134,6 @@ export default function TrustLensSection() {
   const [apiOk, setApiOk] = useState<boolean | null>(null)
   const [healthMismatch, setHealthMismatch] = useState<string | null>(null)
   const [ocrAvailable, setOcrAvailable] = useState<boolean | null>(null)
-  const [ocrProvider, setOcrProvider] = useState<string | null>(null)
-  const [clipModelId, setClipModelId] = useState<string | null>(null)
-  const [healthCheckedAt, setHealthCheckedAt] = useState<string | null>(null)
   const [file, setFile] = useState<File | null>(null)
   const [caption, setCaption] = useState('')
   const [postUrl, setPostUrl] = useState('')
@@ -129,8 +141,6 @@ export default function TrustLensSection() {
   const [presetLoading, setPresetLoading] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<TrustLensApiResponse | null>(null)
-  const [lastCallAt, setLastCallAt] = useState<string | null>(null)
-  const [latencyMs, setLatencyMs] = useState<number | null>(null)
   const [clipDevil, setClipDevil] = useState<string | null>(null)
   const [clipDevilModel, setClipDevilModel] = useState<string | null>(null)
   const [clipDevilFallback, setClipDevilFallback] = useState(false)
@@ -138,7 +148,7 @@ export default function TrustLensSection() {
   const [clipDevilError, setClipDevilError] = useState<string | null>(null)
 
   useEffect(() => {
-    fetch('/trustlens/health')
+    fetch(apiUrl('/trustlens/health'))
       .then((r) => r.json())
       .then(
         (data: {
@@ -146,7 +156,6 @@ export default function TrustLensSection() {
           service?: string
           ocr_available?: boolean
           ocr_provider?: string | null
-          clip_model_id?: string
         }) => {
           const svc = data.service
           const okTrust =
@@ -156,18 +165,12 @@ export default function TrustLensSection() {
             data.ok === true && typeof svc === 'string' && svc !== 'trustlens-api' ? svc : null,
           )
           setOcrAvailable(typeof data.ocr_available === 'boolean' ? data.ocr_available : null)
-          setOcrProvider(typeof data.ocr_provider === 'string' && data.ocr_provider ? data.ocr_provider : null)
-          setClipModelId(typeof data.clip_model_id === 'string' && data.clip_model_id ? data.clip_model_id : null)
-          setHealthCheckedAt(new Date().toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' }))
         },
       )
       .catch(() => {
         setApiOk(false)
         setHealthMismatch(null)
         setOcrAvailable(null)
-        setOcrProvider(null)
-        setClipModelId(null)
-        setHealthCheckedAt(new Date().toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' }))
       })
   }, [])
 
@@ -180,12 +183,13 @@ export default function TrustLensSection() {
       setClipDevilLoading(false)
       return
     }
-    let cancelled = false
+    const ac = new AbortController()
     setClipDevilLoading(true)
     setClipDevilError(null)
-    fetch('/source-cred/clip-devil-advocate', {
+    fetch(apiUrl('/source-cred/clip-devil-advocate'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: ac.signal,
       body: JSON.stringify({
         status: result.status,
         context_score: result.context_score,
@@ -199,24 +203,26 @@ export default function TrustLensSection() {
         return data
       })
       .then((data) => {
-        if (cancelled) return
-        const line = typeof data.clip_devil === 'string' ? data.clip_devil.trim() : ''
-        setClipDevil(line || null)
+        const line = extractClipDevilText(data)
+        setClipDevil(
+          line ||
+            'Réponse sans texte (clip_devil vide). Vérifie que l’API source-cred (port SOURCE_CREDIBILITY_PORT) tourne et que GROQ_API_KEY est définie côté serveur.',
+        )
         setClipDevilModel(typeof data.model === 'string' ? data.model : null)
         setClipDevilFallback(data.fallback === true)
       })
       .catch((e) => {
-        if (cancelled) return
-        const msg = e instanceof Error ? e.message : String(e)
-        setClipDevilError(msg)
+        const aborted =
+          (typeof DOMException !== 'undefined' && e instanceof DOMException && e.name === 'AbortError') ||
+          (e instanceof Error && e.name === 'AbortError')
+        if (aborted) return
+        setClipDevilError(friendlyFetchError(e, 'Groq (source-cred)'))
         setClipDevil(null)
       })
       .finally(() => {
-        if (!cancelled) setClipDevilLoading(false)
+        if (!ac.signal.aborted) setClipDevilLoading(false)
       })
-    return () => {
-      cancelled = true
-    }
+    return () => ac.abort()
   }, [result, caption])
 
   const applyPreset = useCallback(async (p: TrustLensPreset) => {
@@ -229,7 +235,7 @@ export default function TrustLensSection() {
       setFile(f)
       setCaption(p.caption)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(friendlyFetchError(e, 'Téléchargement de l’image d’exemple'))
     } finally {
       setPresetLoading(null)
     }
@@ -247,21 +253,16 @@ export default function TrustLensSection() {
       return
     }
     setLoading('file')
-    const started = performance.now()
     try {
       const fd = new FormData()
       fd.append('image', file)
       fd.append('caption', caption.trim())
-      const r = await fetch('/trustlens/analyze-context', { method: 'POST', body: fd })
+      const r = await fetch(apiUrl('/trustlens/analyze-context'), { method: 'POST', body: fd })
       const data = (await readJson(r)) as Record<string, unknown>
       if (!r.ok) throw new Error(detailMessage(data, r.status))
       setResult(data as unknown as TrustLensApiResponse)
-      setLastCallAt(new Date().toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' }))
-      setLatencyMs(Math.round(performance.now() - started))
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-      setLastCallAt(null)
-      setLatencyMs(null)
+      setError(friendlyFetchError(e, 'Analyse TrustLens (CLIP)'))
     } finally {
       setLoading(false)
     }
@@ -276,9 +277,8 @@ export default function TrustLensSection() {
       return
     }
     setLoading('url')
-    const started = performance.now()
     try {
-      const r = await fetch('/trustlens/analyze-url', {
+      const r = await fetch(apiUrl('/trustlens/analyze-url'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: u }),
@@ -288,12 +288,8 @@ export default function TrustLensSection() {
       const body = data as unknown as TrustLensApiResponse
       setResult(body)
       if (body.extracted?.caption_used) setCaption(body.extracted.caption_used)
-      setLastCallAt(new Date().toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' }))
-      setLatencyMs(Math.round(performance.now() - started))
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-      setLastCallAt(null)
-      setLatencyMs(null)
+      setError(friendlyFetchError(e, 'Analyse depuis URL (TrustLens)'))
     } finally {
       setLoading(false)
     }
@@ -317,14 +313,6 @@ export default function TrustLensSection() {
         <h2 className="vk-section-title" id="trustlens-title">
           Cohérence <em>image</em> &amp; légende
         </h2>
-        <p>
-          Verifyk combine <strong>CLIP</strong> (cosinus image–légende ; les légendes en français utilisent
-          des équivalents anglais pour le score CLIP) et, pour les visuels « document »
-          (certificat, slide, capture), <strong>OCR</strong> + chevauchement texte. OCR : d’abord{' '}
-          <strong>API Ninjas</strong> si <code className="mc-inline-code">API_NINJAS_KEY</code> est dans{' '}
-          <code className="mc-inline-code">.env</code>, sinon <strong>Tesseract</strong> local (
-          <code className="mc-inline-code">pytesseract</code>).
-        </p>
       </div>
 
       {apiOk === false && (
@@ -349,30 +337,6 @@ export default function TrustLensSection() {
               <code className="mc-inline-code">/source-cred</code> pour la Partie 3.
             </>
           )}
-        </div>
-      )}
-      {apiOk === true && (
-        <div className="mc-banner mc-banner-info" role="status">
-          API TrustLens joignable (<code className="mc-inline-code">trustlens-api</code>)
-          {clipModelId ? (
-            <>
-              {' '}
-              — modèle CLIP : <code className="mc-inline-code">{clipModelId}</code>
-            </>
-          ) : null}
-          {healthCheckedAt ? (
-            <>
-              {' '}
-              · contrôle santé : {healthCheckedAt}
-            </>
-          ) : null}
-          {ocrAvailable === true ? (
-            <span className="mc-trustlens-health-ocr">
-              {' '}
-              · OCR actif ({ocrProvider === 'api_ninjas' ? 'API Ninjas' : ocrProvider === 'tesseract' ? 'Tesseract' : 'backend'}
-              ).
-            </span>
-          ) : null}
         </div>
       )}
       {apiOk === true && ocrAvailable === false && (
@@ -491,20 +455,6 @@ export default function TrustLensSection() {
         <div className="mc-panel">
           <h3>Résultat</h3>
 
-          {(lastCallAt || latencyMs != null) && (
-            <div className="mc-banner mc-banner-info mc-trustlens-timeline" role="status" style={{ marginBottom: 12 }}>
-              <strong>Chronologie</strong>
-              {lastCallAt ? <> · appel : {lastCallAt}</> : null}
-              {latencyMs != null ? <> · durée réponse : {latencyMs} ms</> : null}
-              {clipModelId ? (
-                <>
-                  {' '}
-                  · modèle chargé : <code className="mc-inline-code">{clipModelId}</code>
-                </>
-              ) : null}
-            </div>
-          )}
-
           {error ? (
             <div className="mc-banner mc-banner-error" role="alert">
               {error}
@@ -517,138 +467,103 @@ export default function TrustLensSection() {
           )}
           {result ? (
             <>
-              <div className="mc-trustlens-result-head">
-                <span className={`mc-badge ${statusBadgeClass(result.status)}`}>{result.status}</span>
-                <div className="mc-trustlens-score-wrap">
-                  {scoreComponentBool(result.score_components, 'used_ocr_fusion') === true ? (
-                    <>
-                      <span className="mc-trustlens-score-label">Score final (fusion, 0…1)</span>
-                      <strong className="mc-trustlens-score-val">
-                        {Number(result.context_score).toFixed(4)}
-                      </strong>
-                      {scoreComponentNumber(result.score_components, 'clip_cosine') != null ? (
-                        <p className="mc-muted mc-trustlens-score-secondary">
-                          CLIP (cosinus brut, −1…1){' '}
-                          <strong>{scoreComponentNumber(result.score_components, 'clip_cosine')!.toFixed(4)}</strong>
-                        </p>
-                      ) : null}
-                      <span className="mc-muted">
-                        Le score principal est la fusion CLIP+OCR sur [0,1] (plus proche de 1 = plus aligné). Seuils :
-                        &lt; 0,32 / 0,56. Hors mode document : cosinus CLIP seul, seuils &lt; 0,28 / 0,55.
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="mc-trustlens-score-label">Cosinus (CLIP)</span>
-                      <strong className="mc-trustlens-score-val">
-                        {Number(result.context_score).toFixed(4)}
-                      </strong>
-                      <span className="mc-muted">
-                        Mode CLIP seul. Seuils cosinus : &lt; 0,28 Misleading, &lt; 0,55 Incertain.
-                      </span>
-                    </>
-                  )}
+              <div className="mc-trustlens-clip-section" aria-label="Résultat analyse CLIP">
+                <h4 className="mc-source-cred-subtitle" style={{ marginTop: 0 }}>
+                  Étape 1 — Cohérence CLIP
+                </h4>
+                <div className="mc-trustlens-result-head">
+                  <span className={`mc-badge ${statusBadgeClass(result.status)}`}>{result.status}</span>
+                  <div className="mc-trustlens-score-wrap">
+                    {scoreComponentBool(result.score_components, 'used_ocr_fusion') === true ? (
+                      <>
+                        <span className="mc-trustlens-score-label">Score final (fusion, 0…1)</span>
+                        <strong className="mc-trustlens-score-val">
+                          {Number(result.context_score).toFixed(4)}
+                        </strong>
+                        {scoreComponentNumber(result.score_components, 'clip_cosine') != null ? (
+                          <p className="mc-muted mc-trustlens-score-secondary">
+                            CLIP (cosinus brut, −1…1){' '}
+                            <strong>{scoreComponentNumber(result.score_components, 'clip_cosine')!.toFixed(4)}</strong>
+                          </p>
+                        ) : null}
+                        <span className="mc-muted">
+                          Score fusion CLIP+OCR sur [0,1]. Seuils indicatifs : &lt; 0,32 / 0,56.
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="mc-trustlens-score-label">Cosinus (CLIP)</span>
+                        <strong className="mc-trustlens-score-val">
+                          {Number(result.context_score).toFixed(4)}
+                        </strong>
+                        <span className="mc-muted">Seuils indicatifs cosinus : &lt; 0,28 / 0,55.</span>
+                      </>
+                    )}
+                  </div>
+                  <div className="mc-trustlens-score-wrap mc-trustlens-confidence-wrap">
+                    <span className="mc-trustlens-score-label">Confiance</span>
+                    <strong className="mc-trustlens-confidence-val">{result.confidence_level ?? '—'}</strong>
+                  </div>
                 </div>
-                <div className="mc-trustlens-score-wrap mc-trustlens-confidence-wrap">
-                  <span className="mc-trustlens-score-label">Confiance</span>
-                  <strong className="mc-trustlens-confidence-val">{result.confidence_level ?? '—'}</strong>
-                </div>
+                <p className="mc-trustlens-explanation">{result.explanation}</p>
+                {result.reasoning ? <p className="mc-trustlens-reasoning">{result.reasoning}</p> : null}
+                {result.extracted ? (
+                  <div className="mc-trustlens-extracted">
+                    <strong className="mc-trustlens-extracted-title">Extrait du lien</strong>
+                    <p className="mc-muted mc-text-meta">
+                      <a href={result.extracted.resolved_url} target="_blank" rel="noopener noreferrer">
+                        {result.extracted.source_url}
+                      </a>
+                    </p>
+                    <div className="mc-trustlens-extracted-preview">
+                      <img
+                        src={result.extracted.image_url}
+                        alt="Aperçu extrait du lien"
+                        className="mc-trustlens-extracted-img"
+                        loading="lazy"
+                      />
+                    </div>
+                    <p className="mc-trustlens-extracted-caption-label">Texte comparé à l’image (meta / titre)</p>
+                    <p className="mc-trustlens-extracted-caption">{result.extracted.caption_used}</p>
+                  </div>
+                ) : null}
               </div>
-              <p className="mc-trustlens-explanation">{result.explanation}</p>
-              {result.reasoning ? <p className="mc-trustlens-reasoning">{result.reasoning}</p> : null}
 
-              <div className="mc-trustlens-actions-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+              <div className="mc-trustlens-groq-section" style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid var(--mc-border)' }}>
+                <h4 className="mc-source-cred-subtitle">Étape 2 — Retour Groq (après CLIP)</h4>
+                <p className="mc-muted mc-text-meta" style={{ marginBottom: 10 }}>
+                  Une fois le score CLIP affiché, le serveur demande à Groq une lecture critique (limites, sarcasme, contexte…).
+                </p>
+                {clipDevilLoading ? (
+                  <p className="mc-muted mc-text-meta">Groq rédige le commentaire…</p>
+                ) : clipDevilError ? (
+                  <div className="mc-banner mc-banner-warn" role="status">
+                    <strong>Retour Groq indisponible.</strong> L’endpoint{' '}
+                    <code className="mc-inline-code">/source-cred/clip-devil-advocate</code> n’a pas répondu :{' '}
+                    {clipDevilError}
+                  </div>
+                ) : clipDevil ? (
+                  <div className="mc-devil-advocate mc-trustlens-clip-devil" role="region" aria-label="Commentaire Groq">
+                    <p className="mc-muted" style={{ fontSize: '0.8rem', marginTop: 0, marginBottom: 8 }}>
+                      {clipDevilFallback ? (
+                        <>
+                          <span className="mc-badge mc-badge-review">fallback</span>{' '}
+                        </>
+                      ) : null}
+                      {clipDevilModel ? <code className="mc-inline-code">{clipDevilModel}</code> : null}
+                    </p>
+                    <p className="mc-devil-block">{clipDevil}</p>
+                  </div>
+                ) : (
+                  <p className="mc-muted mc-text-meta">En attente du retour Groq…</p>
+                )}
+              </div>
+
+              <div className="mc-trustlens-actions-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
                 <button type="button" className="mc-btn mc-btn-ghost" onClick={sendCaptionToSourceCred}>
                   Envoyer la légende vers crédibilité source (Partie 3)
                 </button>
               </div>
-
-              {clipDevilLoading ? (
-                <p className="mc-muted mc-text-meta">Avocat du diable CLIP (Groq)…</p>
-              ) : clipDevilError ? (
-                <div className="mc-banner mc-banner-warn" role="status">
-                  <strong>Phrase limites CLIP indisponible.</strong> L’API Partie 3 (
-                  <code className="mc-inline-code">/source-cred/clip-devil-advocate</code>) n’a pas répondu :{' '}
-                  {clipDevilError}
-                </div>
-              ) : clipDevil ? (
-                <div className="mc-devil-advocate mc-trustlens-clip-devil" role="region" aria-label="Limites CLIP">
-                  <h4 className="mc-source-cred-subtitle">Quand CLIP peut se tromper ? (Groq)</h4>
-                  <p className="mc-muted" style={{ fontSize: '0.8rem', marginTop: -4, marginBottom: 8 }}>
-                    Une phrase sur sarcasme, mèmes, culture, traduction…
-                    {clipDevilFallback ? (
-                      <>
-                        {' '}
-                        <span className="mc-badge mc-badge-review">fallback</span>
-                      </>
-                    ) : null}
-                    {clipDevilModel ? (
-                      <>
-                        {' '}
-                        <code className="mc-inline-code">{clipDevilModel}</code>
-                      </>
-                    ) : null}
-                  </p>
-                  <p className="mc-devil-block">{clipDevil}</p>
-                </div>
-              ) : null}
-
-              {result.score_components ? (
-                <details className="mc-json-details mc-trustlens-components">
-                  <summary>Détail du score (CLIP / OCR / fusion)</summary>
-                  <pre className="mc-json">{JSON.stringify(result.score_components, null, 2)}</pre>
-                </details>
-              ) : null}
-              {result.extracted ? (
-                <div className="mc-trustlens-extracted">
-                  <strong className="mc-trustlens-extracted-title">Extrait du lien</strong>
-                  <p className="mc-muted mc-text-meta">
-                    <a href={result.extracted.resolved_url} target="_blank" rel="noopener noreferrer">
-                      {result.extracted.source_url}
-                    </a>
-                  </p>
-                  <div className="mc-trustlens-extracted-preview">
-                    <img
-                      src={result.extracted.image_url}
-                      alt="Aperçu extrait du lien"
-                      className="mc-trustlens-extracted-img"
-                      loading="lazy"
-                    />
-                  </div>
-                  <p className="mc-trustlens-extracted-caption-label">Texte comparé à l’image (meta / titre)</p>
-                  <p className="mc-trustlens-extracted-caption">{result.extracted.caption_used}</p>
-                </div>
-              ) : null}
-              {result.top_visual_hypotheses && result.top_visual_hypotheses.length > 0 ? (
-                <div className="mc-trustlens-alts mc-trustlens-hypotheses">
-                  <strong className="mc-trustlens-alts-title">Hypothèses visuelles (CLIP, cosinus)</strong>
-                  <ol className="mc-trustlens-alts-list">
-                    {result.top_visual_hypotheses.map((h, i) => (
-                      <li key={i}>
-                        <span className="mc-trustlens-alt-cap">{h.label}</span>{' '}
-                        <span className="mc-muted">({Number(h.cosine).toFixed(4)})</span>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              ) : null}
-              {result.alternative_captions && result.alternative_captions.length > 0 ? (
-                <div className="mc-trustlens-alts">
-                  <strong className="mc-trustlens-alts-title">Autres légendes de référence (cosinus)</strong>
-                  <ol className="mc-trustlens-alts-list">
-                    {result.alternative_captions.map((a, i) => (
-                      <li key={i}>
-                        <span className="mc-trustlens-alt-cap">{a.caption}</span>{' '}
-                        <span className="mc-muted">({Number(a.cosine).toFixed(4)})</span>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              ) : null}
-              <details className="mc-json-details">
-                <summary>JSON brut</summary>
-                <pre className="mc-json">{JSON.stringify(result, null, 2)}</pre>
-              </details>
             </>
           ) : null}
         </div>

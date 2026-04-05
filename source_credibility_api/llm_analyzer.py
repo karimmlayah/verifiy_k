@@ -486,6 +486,10 @@ def generate_clip_devil_advocate(
         }
 
     devil = str(parsed.get("clip_devil", "")).strip()[:400]
+    if not devil:
+        devil = (raw_content or "").strip()[:400] or (
+            "Réponse modèle sans phrase utile — CLIP reste sensible au sarcasme, aux mèmes et aux légendes traduites."
+        )
     return {
         "clip_devil": devil,
         "fallback": False,

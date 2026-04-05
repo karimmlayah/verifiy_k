@@ -1,5 +1,5 @@
 import type { ExplainableSnapshot } from './explainableLogic'
-import { INPUT_EXPLAIN_COPY, type MediaKindExplain, type TextProviderExplain } from './explainableLogic'
+import { INPUT_EXPLAIN_COPY, type MediaKindExplain } from './explainableLogic'
 
 export function ExplainableStatusCard({ snapshot }: { snapshot: ExplainableSnapshot }) {
   const toneClass =
@@ -11,7 +11,9 @@ export function ExplainableStatusCard({ snapshot }: { snapshot: ExplainableSnaps
           ? 'mc-explain-status--caution'
           : snapshot.tone === 'alert'
             ? 'mc-explain-status--alert'
-            : 'mc-explain-status--error'
+            : snapshot.tone === 'error'
+              ? 'mc-explain-status--error'
+              : 'mc-explain-status--error'
 
   return (
     <div className={`mc-explain-status ${toneClass}`} role="status" aria-live="polite">
@@ -44,34 +46,14 @@ export function ExplainableStatusCard({ snapshot }: { snapshot: ExplainableSnaps
   )
 }
 
-export function InputExplainBlock({
-  kind,
-  textProvider,
-}: {
-  kind: MediaKindExplain
-  textProvider: TextProviderExplain
-}) {
+export function InputExplainBlock({ kind }: { kind: MediaKindExplain }) {
   const base = INPUT_EXPLAIN_COPY[kind]
-  const bullets =
-    kind === 'text'
-      ? textProvider === 'pangram'
-        ? [
-            'Posts, articles ou texte extrait d’un document : colle le contenu (pas de PDF natif à l’étape 1).',
-            'Pangram renvoie des scores globaux ; si l’API envoie des « windows », l’UI liste les passages les plus marqués.',
-            'Ouvre « Clé des indicateurs » pour le vocabulaire Pangram.',
-          ]
-        : [
-            'Même usage pour documents / posts : colle le texte à analyser.',
-            'Winston : langue auto ou forcée ; score humain sur le bloc ; lisibilité = fluidité estimée.',
-            'Ouvre « Clé des indicateurs » pour le détail Winston.',
-          ]
-      : base.bullets
 
   return (
     <details className="mc-explain-input">
       <summary>{base.title}</summary>
       <ul className="mc-explain-input-list">
-        {bullets.map((b, i) => (
+        {base.bullets.map((b, i) => (
           <li key={i}>{b}</li>
         ))}
       </ul>

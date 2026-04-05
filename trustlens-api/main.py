@@ -30,6 +30,7 @@ os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 import clip_utils
@@ -51,6 +52,19 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def root() -> str:
+    return """<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>TrustLens API</title></head>
+<body style="font-family:system-ui,sans-serif;padding:1.75rem;max-width:34rem;line-height:1.5;color:#111">
+<h1 style="font-size:1.1rem">API TrustLens (FastAPI, port 8000)</h1>
+<p>Service CLIP pour la cohérence image–légende ; ce n’est <strong>pas</strong> l’interface Verifyk.</p>
+<p><strong>Interface web</strong> : <code>npm run dev</code> puis <a href="http://localhost:5173">http://localhost:5173</a> (proxy <code>/trustlens</code>).</p>
+<p>Liens : <a href="/health">GET /health</a> · <a href="/docs">/docs</a></p>
+</body></html>"""
 
 
 @app.on_event("startup")

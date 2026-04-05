@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Verifyk</string>
+    <string name="title_activity_main">Verifyk</string>
+    <string name="package_name">com.verifyk.app</string>
+    <string name="custom_url_scheme">com.verifyk.app</string>
+</resources>

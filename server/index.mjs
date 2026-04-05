@@ -55,6 +55,19 @@ const app = express()
 app.use(cors({ origin: true }))
 app.use(express.json({ limit: '400kb' }))
 
+/** Évite « Cannot GET / » si on ouvre le port API dans le navigateur par erreur. */
+app.get('/', (_req, res) => {
+  res.type('html').send(`<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Verifyk — API</title></head>
+<body style="font-family:system-ui,sans-serif;padding:1.75rem;max-width:32rem;line-height:1.5;color:#111">
+<h1 style="font-size:1.1rem">Port API (Express)</h1>
+<p>Ce port sert <strong>l’API</strong> (<code>/api/*</code>, etc.), pas l’interface graphique.</p>
+<p><strong>Pour l’app Verifyk</strong> : lance <code>npm run dev</code> dans le projet et ouvre l’URL affichée par Vite (souvent <a href="http://localhost:5173">http://localhost:5173</a>).</p>
+<p>Test rapide API : <a href="/api/health">GET /api/health</a></p>
+</body></html>`)
+})
+
 async function postSightengine(url, form) {
   return axios.post(url, form, {
     headers: form.getHeaders(),
@@ -179,14 +192,8 @@ async function handleAudioVoiceAnalysis(req, res, file) {
   }
   const { text: textForWinston, wasPadded } = padTextForWinstonApi(transcript)
   const r = await postWinstonAiContentDetection(textForWinston, language)
-  let note =
-    'Voix : speech-to-text (Groq / Hugging Face / OpenAI), puis Winston — même API que l’onglet Texte. Aucun appel Sightengine.'
-  if (wasPadded) {
-    note +=
-      ' Winston impose une longueur minimale (≈300 car. côté API, comptage parfois plus strict) : le transcript a été complété côté serveur — score à prendre comme indicatif.'
-  }
   const payload = {
-    ...envelopeWinston(r, note),
+    ...envelopeWinston(r),
     menacraft_audio_transcript: transcript,
     menacraft_transcription_provider: tr.provider,
   }
@@ -420,7 +427,6 @@ async function unifiedPostAnalysisHandler(req, res) {
           )
           if (wasPadded) {
             payload.menacraft_winston_text_padded = true
-            payload.menacraft_note = `${payload.menacraft_note} Texte complété pour longueur minimale API.`
           }
           payload.menacraft_unified_post = true
           out.winston = { httpStatus: wr.status, data: payload }
@@ -564,8 +570,6 @@ app.post('/api/analyze-text', async (req, res) => {
     const payload = envelopeWinston(r)
     if (wasPadded) {
       payload.menacraft_winston_text_padded = true
-      payload.menacraft_note =
-        `${payload.menacraft_note} Winston impose une longueur minimale (≈300 car. API) : texte complété côté serveur — score indicatif.`
     }
     if (menacraftSourceUrl) payload.menacraft_source_url = menacraftSourceUrl
     return res.status(r.status).json(payload)
